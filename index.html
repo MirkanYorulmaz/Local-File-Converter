@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0f172a" />
+  <title>Local File Converter</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="./icon.svg" type="image/svg+xml" />
+  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <script src="./lib/pdf-lib.min.js"></script>
+  <script src="./lib/fontkit.umd.min.js"></script>
+  <script src="./lib/pdf.min.js"></script>
+  <script src="./lib/mammoth.browser.min.js"></script>
+  <script src="./lib/jszip.min.js"></script>
+  <script src="./lib/marked.min.js"></script>
+  <script src="./lib/turndown.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --card-alt: #0b1220;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent-hover: #7dd3fc;
+      --success: #22c55e;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      padding: 16px;
+      min-height: 100vh;
+    }
+    .container {
+      max-width: 980px;
+      margin: 0 auto;
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 16px;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    h1 { font-size: 1.3rem; margin: 0; }
+    .badge {
+      font-size: 0.75rem;
+      background: rgba(56, 189, 248, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 600;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 16px;
+    }
+    @media (max-width: 720px) {
+      .grid { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px;
+      display: flex;
+      flex-direction: column;
+    }
+    .panel-title {
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+      margin: 0 0 12px;
+      font-weight: 700;
+    }
+    .upload-box {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      border: 2px dashed var(--border);
+      border-radius: 12px;
+      padding: 26px 16px;
+      text-align: center;
+      cursor: pointer;
+      color: var(--muted);
+      transition: all 0.2s ease;
+      background: rgba(15, 23, 42, 0.4);
+    }
+    .upload-box:hover, .upload-box.dragover {
+      border-color: var(--accent);
+      color: var(--text);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    input[type="file"] { position:absolute; opacity:0; width:1px; height:1px; }
+    .upload-box:focus-within { border-color: var(--accent); }
+    .meta {
+      margin-top: 14px;
+      background: var(--card-alt);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.9rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+    .meta strong { color: var(--text); }
+    .preview-box {
+      margin-top: 12px;
+      text-align: center;
+    }
+    .preview-box img {
+      max-width: 100%;
+      max-height: 180px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      object-fit: contain;
+      background: #020617;
+    }
+    label.field-label {
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-top: 4px;
+      display: block;
+    }
+    select, button, .btn-link {
+      width: 100%;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 0.98rem;
+      margin-top: 10px;
+    }
+    select { background: var(--bg); color: var(--text); cursor: pointer; }
+    button {
+      background: var(--accent);
+      color: #082f49;
+      font-weight: 700;
+      border: none;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button:hover:not(:disabled) { background: var(--accent-hover); }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    button.secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      font-weight: 600;
+    }
+    button.secondary:hover:not(:disabled) {
+      border-color: var(--accent);
+      background: rgba(56, 189, 248, 0.08);
+    }
+    .quality-row {
+      margin-top: 12px;
+      display: none;
+      flex-direction: column;
+      gap: 4px;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .quality-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    #status {
+      margin-top: 12px;
+      font-size: 0.9rem;
+      color: var(--accent);
+      min-height: 1.3em;
+    }
+    .result-box {
+      display: none;
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      background: rgba(34, 197, 94, 0.1);
+      border: 1px solid rgba(34, 197, 94, 0.35);
+    }
+    .result-box .title {
+      font-weight: 700;
+      color: var(--success);
+      font-size: 0.92rem;
+      margin-bottom: 8px;
+    }
+    .btn-link {
+      display: block;
+      text-align: center;
+      text-decoration: none;
+      background: var(--success);
+      color: #052e16;
+      font-weight: 700;
+      border: none;
+    }
+    .hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: auto;
+      padding-top: 14px;
+      line-height: 1.45;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>Local File Converter</h1>
+      <span class="badge">100 % lokal im Browser</span>
+    </header>
+
+    <div class="grid">
+      <!-- Links: Datei laden & Format erkennen -->
+      <div class="panel">
+        <div class="panel-title">1. Quelldatei wählen</div>
+        <label class="upload-box" id="dropZone" for="fileInput">
+          <strong>Datei aus Handy-Ordner wählen</strong>
+          <div style="font-size:0.82rem;margin-top:6px;">
+            PNG, JPG, WEBP, BMP, GIF, SVG, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)
+          </div>
+        </label>
+        <input id="fileInput" type="file" />
+
+        <div class="meta" id="fileInfo">Noch keine Datei geladen.</div>
+        <div class="preview-box" id="previewBox"></div>
+      </div>
+
+      <!-- Rechts: Zielformate & Konvertierung -->
+      <div class="panel">
+        <div class="panel-title">2. Zielformat &amp; Export</div>
+        <label class="field-label" for="targetFormat">Mögliche Zielformate</label>
+        <select id="targetFormat" disabled>
+          <option value="">-- Zuerst Datei laden --</option>
+        </select>
+
+        <div class="quality-row" id="qualityRow">
+          <div style="display:flex;justify-content:space-between;">
+            <span>Bildqualität (JPG / WEBP)</span>
+            <strong id="qualityVal" style="color:var(--text);">92 %</strong>
+          </div>
+          <input type="range" id="qualityRange" min="10" max="100" value="92" />
+        </div>
+
+        <button id="convertBtn" disabled>Konvertieren &amp; Downloaden</button>
+        <button id="saveAsBtn" class="secondary" disabled>Speicherort wählen &amp; speichern...</button>
+
+        <div id="status" role="status" aria-live="polite"></div>
+
+        <div class="result-box" id="resultBox">
+          <div class="title" id="resultTitle">Datei bereit</div>
+          <a id="directDownloadLink" class="btn-link" href="#" download>Datei öffnen / speichern</a>
+          <button id="resultSaveAsBtn" class="secondary" type="button">Speicherort wählen...</button>
+          <button id="shareBtn" class="secondary" type="button" style="display:none;">Teilen / In Ordner sichern</button>
+        </div>
+
+        <div class="hint">
+          Hinweis: Alle Konvertierungen laufen lokal ohne Server-Upload. Der Dialog „Speicherort wählen“ öffnet auf unterstützten Browsern (Chrome/Edge am Desktop; auf Android wird stattdessen heruntergeladen bzw. „Teilen“ genutzt) den System-Dateimanager zur Ordnerauswahl.
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc =
+        "./lib/pdf.worker.min.js";
+    }
+
+    const TARGET_MAP = {
+      png:  ["jpg","webp","pdf","docx","ico","bmp","svg","zip"],
+      jpg:  ["png","webp","pdf","docx","ico","bmp","svg","zip"],
+      webp: ["png","jpg","pdf","docx","ico","bmp","svg","zip"],
+      bmp:  ["png","jpg","webp","pdf","docx","ico","zip"],
+      gif:  ["png","jpg","webp","pdf","docx","zip"],
+      svg:  ["png","jpg","webp","pdf","txt","zip"],
+      pdf:  ["txt","md","html","docx","png","jpg","zip"],
+      docx: ["txt","html","md","zip"],
+      txt:  ["docx","html","md","pdf","zip"],
+      html: ["txt","docx","md","pdf","zip"],
+      md:   ["txt","html","docx","pdf","zip"],
+      json: ["txt","html","csv","zip"],
+      csv:  ["txt","html","json","zip"]
+    };
+
+    const FORMAT_LABELS = {
+      jpg: "JPG (JPEG-Bild)",
+      png: "PNG (Verlustfreies Bild)",
+      webp: "WEBP (Web-Bild)",
+      bmp: "BMP (Bitmap)",
+      ico: "ICO (64×64 Icon / Favicon)",
+      svg: "SVG (Vektor-Wrapper)",
+      pdf: "PDF (Dokument)",
+      docx: "DOCX (Microsoft Word)",
+      txt: "TXT (Reiner Text)",
+      md: "MD (Markdown)",
+      html: "HTML (Webseite)",
+      zip: "ZIP (Komprimiertes Archiv)",
+      csv: "CSV (Tabelle)",
+      json: "JSON"
+    };
+
+    const MIME_TYPES = {
+      jpg: "image/jpeg",
+      png: "image/png",
+      webp: "image/webp",
+      bmp: "image/bmp",
+      ico: "image/x-icon",
+      svg: "image/svg+xml",
+      pdf: "application/pdf",
+      docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      txt: "text/plain",
+      md: "text/markdown",
+      html: "text/html",
+      zip: "application/zip",
+      csv: "text/csv",
+      json: "application/json"
+    };
+
+    const fileInput = document.getElementById("fileInput");
+    const dropZone = document.getElementById("dropZone");
+    const fileInfo = document.getElementById("fileInfo");
+    const previewBox = document.getElementById("previewBox");
+    const targetSelect = document.getElementById("targetFormat");
+    const qualityRow = document.getElementById("qualityRow");
+    const qualityRange = document.getElementById("qualityRange");
+    const qualityVal = document.getElementById("qualityVal");
+    const convertBtn = document.getElementById("convertBtn");
+    const saveAsBtn = document.getElementById("saveAsBtn");
+    const statusEl = document.getElementById("status");
+    const resultBox = document.getElementById("resultBox");
+    const resultTitle = document.getElementById("resultTitle");
+    const directDownloadLink = document.getElementById("directDownloadLink");
+    const resultSaveAsBtn = document.getElementById("resultSaveAsBtn");
+    const shareBtn = document.getElementById("shareBtn");
+
+    let currentFile = null;
+    let detectedFormat = null;
+    let lastOutputBlob = null;
+    let lastOutputName = null;
+    let lastObjectUrl = null;
+    let forceExt = null;
+
+    qualityRange.addEventListener("input", () => {
+      qualityVal.textContent = `${qualityRange.value} %`;
+    });
+
+    targetSelect.addEventListener("change", () => {
+      const t = targetSelect.value;
+      qualityRow.style.display = (t === "jpg" || t === "webp") ? "flex" : "none";
+    });
+
+    async function detectFormat(file) {
+      const b = new Uint8Array(await file.slice(0, 32).arrayBuffer());
+      const at = (o, t) => [...t].every((c, i) => b[o + i] === c.charCodeAt(0));
+      if (at(0, "\x89PNG")) return "png";
+      if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+      if (at(0, "%PDF")) return "pdf";
+      if (at(0, "GIF8")) return "gif";
+      if (at(0, "BM") && !b[6] && !b[7] && [12, 40, 64, 108, 124].includes(b[14]) && !b[15]) return "bmp";
+      if (at(0, "RIFF") && at(8, "WEBP")) return "webp";
+      const name = file.name.toLowerCase(), dot = name.lastIndexOf(".");
+      let ext = dot > 0 ? name.slice(dot + 1) : "";
+      if (at(0, "PK\x03\x04") && ext === "docx") return "docx";
+      ext = ({ jpeg: "jpg", jpe: "jpg", htm: "html", markdown: "md" })[ext] || ext;
+      if (!ext) ext = ({ "image/svg+xml": "svg", "text/plain": "txt", "text/csv": "csv", "application/json": "json", "text/html": "html", "text/markdown": "md" })[file.type] || "";
+      return TARGET_MAP[ext] ? ext : (ext || "unbekannt");
+    }
+
+    function populateTargets(fmt) {
+      const targets = TARGET_MAP[fmt] || [];
+      targetSelect.innerHTML = "";
+      if (!targets.length) {
+        targetSelect.innerHTML = `<option value="">Keine Zielformate hinterlegt</option>`;
+        targetSelect.disabled = true;
+        convertBtn.disabled = true;
+        saveAsBtn.disabled = true;
+        qualityRow.style.display = "none";
+        return;
+      }
+      for (const t of targets) {
+        const opt = document.createElement("option");
+        opt.value = t;
+        opt.textContent = FORMAT_LABELS[t] || t.toUpperCase();
+        targetSelect.appendChild(opt);
+      }
+      targetSelect.disabled = false;
+      convertBtn.disabled = false;
+      saveAsBtn.disabled = false;
+      targetSelect.dispatchEvent(new Event("change"));
+    }
+
+    async function handleSelectedFile(file) {
+      if (!file) return;
+      currentFile = file;
+      detectedFormat = await detectFormat(file);
+      const sizeKB = file.size / 1024;
+      const sizeStr = sizeKB > 1024 ? `${(sizeKB / 1024).toFixed(2)} MB` : `${sizeKB.toFixed(1)} KB`;
+
+      statusEl.textContent = "";
+      resultBox.style.display = "none";
+      previewBox.innerHTML = "";
+
+      fileInfo.innerHTML = `
+        <div><strong>Datei:</strong> ${escapeHtml(file.name)}</div>
+        <div><strong>Größe:</strong> ${sizeStr}</div>
+        <div><strong>Erkanntes Format:</strong> ${escapeHtml(detectedFormat.toUpperCase())}</div>
+      `;
+
+      if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(detectedFormat)) {
+        const url = URL.createObjectURL(file);
+        const img = document.createElement("img");
+        img.src = url;
+        img.onload = () => URL.revokeObjectURL(url);
+        previewBox.appendChild(img);
+      }
+
+      populateTargets(detectedFormat);
+    }
+
+    fileInput.addEventListener("change", (e) => handleSelectedFile(e.target.files?.[0]));
+
+    dropZone.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      dropZone.classList.add("dragover");
+    });
+    dropZone.addEventListener("dragleave", () => dropZone.classList.remove("dragover"));
+    dropZone.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dropZone.classList.remove("dragover");
+      if (e.dataTransfer.files?.length) {
+        handleSelectedFile(e.dataTransfer.files[0]);
+      }
+    });
+
+    async function imageToCanvas(file, maxDim = null, bg = null) {
+      const url = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const el = new Image();
+          el.onload = () => resolve(el);
+          el.onerror = reject;
+          el.src = url;
+        });
+        let w = img.naturalWidth || img.width || 512;
+        let h = img.naturalHeight || img.height || 512;
+        if (maxDim && (w > maxDim || h > maxDim)) {
+          const ratio = Math.min(maxDim / w, maxDim / h);
+          w = Math.max(1, Math.round(w * ratio));
+          h = Math.max(1, Math.round(h * ratio));
+        }
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h); }
+        ctx.drawImage(img, 0, 0, w, h);
+        return canvas;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    function canvasToBmpBlob(canvas) {
+      const w = canvas.width;
+      const h = canvas.height;
+      const ctx = canvas.getContext("2d");
+      const imgData = ctx.getImageData(0, 0, w, h).data;
+      const rowSize = Math.floor((24 * w + 31) / 32) * 4;
+      const pixelArraySize = rowSize * h;
+      const fileSize = 54 + pixelArraySize;
+      const buf = new ArrayBuffer(fileSize);
+      const view = new DataView(buf);
+
+      view.setUint8(0, 0x42); view.setUint8(1, 0x4D);
+      view.setUint32(2, fileSize, true);
+      view.setUint32(10, 54, true);
+      view.setUint32(14, 40, true);
+      view.setInt32(18, w, true);
+      view.setInt32(22, h, true);
+      view.setUint16(26, 1, true);
+      view.setUint16(28, 24, true);
+      view.setUint32(34, pixelArraySize, true);
+
+      let offset = 54;
+      for (let y = h - 1; y >= 0; y--) {
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+          view.setUint8(offset++, imgData[i + 2]);
+          view.setUint8(offset++, imgData[i + 1]);
+          view.setUint8(offset++, imgData[i]);
+        }
+        while ((offset - 54) % rowSize !== 0) {
+          view.setUint8(offset++, 0);
+        }
+      }
+      return new Blob([buf], { type: "image/bmp" });
+    }
+
+    async function canvasToIcoBlob(canvas) {
+      const size = 64;
+      const iconCanvas = document.createElement("canvas");
+      iconCanvas.width = size;
+      iconCanvas.height = size;
+      iconCanvas.getContext("2d").drawImage(canvas, 0, 0, size, size);
+      const pngBlob = await new Promise(res => iconCanvas.toBlob(res, "image/png"));
+      const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+
+      const header = new ArrayBuffer(22);
+      const view = new DataView(header);
+      view.setUint16(0, 0, true);
+      view.setUint16(2, 1, true);
+      view.setUint16(4, 1, true);
+      view.setUint8(6, size);
+      view.setUint8(7, size);
+      view.setUint8(8, 0);
+      view.setUint8(9, 0);
+      view.setUint16(10, 1, true);
+      view.setUint16(12, 32, true);
+      view.setUint32(14, pngBytes.length, true);
+      view.setUint32(18, 22, true);
+
+      return new Blob([header, pngBytes], { type: "image/x-icon" });
+    }
+
+    async function canvasToSvgBlob(canvas) {
+      const dataUrl = canvas.toDataURL("image/png");
+      const svg = `<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">
+  <image href="${dataUrl}" width="${canvas.width}" height="${canvas.height}" />
+</svg>`;
+      return new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
+    }
+
+    async function imageToPdfBlob(file) {
+      const { PDFDocument } = PDFLib;
+      const pdfDoc = await PDFDocument.create();
+      const canvas = await imageToCanvas(file, null, "#fff"); // berücksichtigt EXIF-Drehung
+      const jb = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.92));
+      const img = await pdfDoc.embedJpg(new Uint8Array(await jb.arrayBuffer()));
+      const [pw, ph] = img.width > img.height ? [842, 595] : [595, 842];
+      const s = Math.min((pw - 56) / img.width, (ph - 56) / img.height);
+      const w = img.width * s, h = img.height * s;
+      pdfDoc.addPage([pw, ph]).drawImage(img, { x: (pw - w) / 2, y: (ph - h) / 2, width: w, height: h });
+      return new Blob([await pdfDoc.save()], { type: "application/pdf" });
+    }
+
+    async function imageToDocxBlob(file) {
+      const canvas = await imageToCanvas(file, 1200);
+      const pngBlob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
+
+      const emuPerPx = 9525;
+      const maxWidthPx = 560;
+      const scale = Math.min(1, maxWidthPx / canvas.width, 800 / canvas.height);
+      const cx = Math.round(canvas.width * scale * emuPerPx);
+      const cy = Math.round(canvas.height * scale * emuPerPx);
+
+      const zip = new JSZip();
+      zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Default Extension="png" ContentType="image/png"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`);
+      zip.folder("_rels").file(".rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`);
+      const word = zip.folder("word");
+      word.folder("_rels").file("document.xml.rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/>
+</Relationships>`);
+      word.folder("media").file("image1.png", pngBytes);
+      word.file("document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+            xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"
+            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"
+            xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"
+            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    <w:p>
+      <w:r>
+        <w:drawing>
+          <wp:inline distT="0" distB="0" distL="0" distR="0">
+            <wp:extent cx="${cx}" cy="${cy}"/>
+            <wp:docPr id="1" name="Bild 1"/>
+            <a:graphic>
+              <a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">
+                <pic:pic>
+                  <pic:nvPicPr>
+                    <pic:cNvPr id="0" name="image1.png"/>
+                    <pic:cNvPicPr/>
+                  </pic:nvPicPr>
+                  <pic:blipFill>
+                    <a:blip r:embed="rId1"/>
+                    <a:stretch><a:fillRect/></a:stretch>
+                  </pic:blipFill>
+                  <pic:spPr>
+                    <a:xfrm><a:off x="0" y="0"/><a:ext cx="${cx}" cy="${cy}"/></a:xfrm>
+                    <a:prstGeom prst="rect"><a:avLst/></a:prstGeom>
+                  </pic:spPr>
+                </pic:pic>
+              </a:graphicData>
+            </a:graphic>
+          </wp:inline>
+        </w:drawing>
+      </w:r>
+    </w:p>
+  </w:body>
+</w:document>`);
+
+      return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
+    }
+
+    async function pdfToText(file) {
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      let text = "";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        const page = await pdf.getPage(i);
+        const content = await page.getTextContent();
+        const pageText = content.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join(" ");
+        text += `--- Seite ${i} ---
+${pageText}
+
+`;
+      }
+      if (!text.replace(/--- Seite \d+ ---/g, "").trim()) throw new Error("Kein Text gefunden (evtl. gescanntes PDF) – nutze PDF → PNG/JPG.");
+      return text.trim();
+    }
+
+    function escapeXml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&apos;");
+    }
+
+    async function textToDocxBlob(plainText) {
+      const zip = new JSZip();
+      const paragraphs = plainText
+        .split(/\r?\n/)
+        .map(line => `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`)
+        .join("");
+
+      zip.file("[Content_Types].xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+</Types>`);
+      zip.folder("_rels").file(".rels", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`);
+      zip.folder("word").file("document.xml", `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:body>${paragraphs}</w:body>
+</w:document>`);
+
+      return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
+    }
+
+    let _fontBytes;
+    async function textToPdfBlob(plainText) {
+      const { PDFDocument } = PDFLib;
+      const pdf = await PDFDocument.create();
+      pdf.registerFontkit(fontkit);
+      _fontBytes = _fontBytes || await (await fetch("./lib/DejaVuSans.ttf")).arrayBuffer();
+      const font = await pdf.embedFont(_fontBytes, { subset: true });
+      const size = 11, lh = 15, m = 50, maxW = 595 - 2 * m;
+      let page = pdf.addPage([595, 842]), y = 842 - m;
+      const wd = t => font.widthOfTextAtSize(t, size);
+      const draw = l => {
+        if (y < m) { page = pdf.addPage([595, 842]); y = 842 - m; }
+        if (l) page.drawText(l, { x: m, y, size, font });
+        y -= lh;
+      };
+      const clean = plainText.replace(/\t/g, "    ").replace(/[\u0000-\u0008\u000b-\u001f]/g, "");
+      for (const raw of clean.split(/\r?\n/)) {
+        let line = "";
+        for (const w of raw.split(" ")) {
+          const c = line ? line + " " + w : w;
+          if (wd(c) <= maxW) { line = c; continue; }
+          if (line) draw(line);
+          line = w;
+          while (wd(line) > maxW) {
+            let i = line.length;
+            while (i > 1 && wd(line.slice(0, i)) > maxW) i--;
+            draw(line.slice(0, i)); line = line.slice(i);
+          }
+        }
+        draw(line);
+      }
+      return new Blob([await pdf.save()], { type: "application/pdf" });
+    }
+
+    const readText = async f => {
+      const buf = await f.arrayBuffer();
+      let t;
+      try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+      catch { t = new TextDecoder("windows-1252").decode(buf); }
+      return t.replace(/^\uFEFF/, "");
+    };
+    const wrapHtml = body => `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokument</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}pre{background:#f4f4f4;padding:8px;overflow:auto;white-space:pre-wrap}img{max-width:100%}</style></head><body>${body}</body></html>`;
+    const htmlToText = h => {
+      const d = new DOMParser().parseFromString(h, "text/html");
+      d.querySelectorAll("script,style").forEach(e => e.remove());
+      d.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
+      return (d.body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
+    };
+    const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(h);
+    function parseCsv(t) {
+      const first = t.split("\n")[0];
+      const d = [";", "\t", ","].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+      const rows = []; let r = [], f = "", q = false;
+      for (let i = 0; i < t.length; i++) {
+        const c = t[i];
+        if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
+        else if (c === '"') q = true;
+        else if (c === d) { r.push(f); f = ""; }
+        else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; r.push(f); rows.push(r); r = []; f = ""; }
+        else f += c;
+      }
+      if (f || r.length) { r.push(f); rows.push(r); }
+      return rows.filter(x => x.some(v => v !== ""));
+    }
+    const toCsv = rows => rows.map(r => r.map(v => /[";\n,]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(";")).join("\r\n");
+
+    async function buildOutputBlob(target) {
+      const src = detectedFormat;
+      const quality = Number(qualityRange.value) / 100;
+
+      if (target === "zip") {
+        const zip = new JSZip();
+        zip.file(currentFile.name, await currentFile.arrayBuffer());
+        return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.zip });
+      }
+
+      if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(src)) {
+        if (src === "svg" && target === "txt") {
+          return new Blob([await currentFile.text()], { type: "text/plain;charset=utf-8" });
+        }
+        if (target === "pdf") return await imageToPdfBlob(currentFile);
+        if (target === "docx") return await imageToDocxBlob(currentFile);
+
+        const canvas = await imageToCanvas(currentFile, null, (target === "jpg" || target === "bmp") ? "#fff" : null);
+        if (target === "bmp") return canvasToBmpBlob(canvas);
+        if (target === "ico") return await canvasToIcoBlob(canvas);
+        if (target === "svg") return await canvasToSvgBlob(canvas);
+
+        const mime = target === "jpg" ? "image/jpeg" : `image/${target}`;
+        const out = await new Promise(res => canvas.toBlob(res, mime, quality));
+        if (!out) throw new Error("Bild zu groß für diesen Browser.");
+        if (out.type !== mime) throw new Error(target.toUpperCase() + " wird von diesem Browser nicht unterstützt.");
+        return out;
+      }
+
+      if (src === "pdf") {
+        if (target === "png" || target === "jpg") {
+          const pdf = await pdfjsLib.getDocument({ data: await currentFile.arrayBuffer() }).promise;
+          const zip = new JSZip(), base = currentFile.name.replace(/\.[^.]+$/, "");
+          const mime = target === "png" ? "image/png" : "image/jpeg";
+          for (let i = 1; i <= pdf.numPages; i++) {
+            statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
+            const p = await pdf.getPage(i), vp = p.getViewport({ scale: 2 });
+            const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+            const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+            await p.render({ canvasContext: x, viewport: vp }).promise;
+            const bl = await new Promise(r => c.toBlob(r, mime, quality));
+            if (pdf.numPages === 1) return bl;
+            zip.file(`${base}_${String(i).padStart(3, "0")}.${target}`, bl);
+          }
+          forceExt = "zip";
+          return await zip.generateAsync({ type: "blob" });
+        }
+        const text = await pdfToText(currentFile);
+        if (target === "docx") return await textToDocxBlob(text);
+        if (target === "html") return new Blob([wrapHtml("<pre>" + escapeHtml(text) + "</pre>")], { type: "text/html;charset=utf-8" });
+        return new Blob([text], { type: "text/plain;charset=utf-8" });
+      }
+
+      if (src === "docx") {
+        const ab = await currentFile.arrayBuffer();
+        if (target === "html" || target === "md") {
+          const h = (await mammoth.convertToHtml({ arrayBuffer: ab })).value;
+          return target === "html"
+            ? new Blob([wrapHtml(h)], { type: "text/html;charset=utf-8" })
+            : new Blob([htmlToMd(h)], { type: "text/markdown;charset=utf-8" });
+        }
+        return new Blob([(await mammoth.extractRawText({ arrayBuffer: ab })).value], { type: "text/plain;charset=utf-8" });
+      }
+
+      if (["txt", "md", "html", "json", "csv"].includes(src)) {
+        const raw = await readText(currentFile);
+        const T = (s, m = "text/plain") => new Blob([s], { type: m + ";charset=utf-8" });
+        let html, text;
+        if (src === "md") html = marked.parse(raw);
+        else if (src === "html") html = raw;
+        else if (src === "csv") {
+          const rows = parseCsv(raw);
+          if (target === "json") {
+            const [h, ...bd] = rows;
+            return T(JSON.stringify(bd.map(r => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ""]))), null, 2), "application/json");
+          }
+          html = "<table>" + rows.map((r, i) => "<tr>" + r.map(c => `<${i ? "td" : "th"}>${escapeHtml(c)}</${i ? "td" : "th"}>`).join("") + "</tr>").join("") + "</table>";
+          text = rows.map(r => r.join("\t")).join("\n");
+        } else if (src === "json") {
+          const o = JSON.parse(raw);
+          if (target === "csv") {
+            const a = Array.isArray(o) ? o : [o];
+            const keys = [...new Set(a.flatMap(x => Object.keys(x)))];
+            return T(toCsv([keys, ...a.map(x => keys.map(k => typeof x[k] === "object" && x[k] !== null ? JSON.stringify(x[k]) : (x[k] ?? "")))]), "text/csv");
+          }
+          text = JSON.stringify(o, null, 2);
+          html = "<pre>" + escapeHtml(text) + "</pre>";
+        } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
+        if (text === undefined) text = htmlToText(html);
+        if (target === "html") return T(wrapHtml(html), "text/html");
+        if (target === "md") return T(src === "html" ? htmlToMd(html) : text, "text/markdown");
+        if (target === "docx") return await textToDocxBlob(text);
+        if (target === "pdf") return await textToPdfBlob(text);
+        return T(text);
+      }
+
+      throw new Error(`Konvertierung ${src} -> ${target} wird nicht unterstützt.`);
+    }
+
+    function updateResultUI(blob, filename) {
+      if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
+      lastOutputBlob = blob;
+      lastOutputName = filename;
+      lastObjectUrl = URL.createObjectURL(blob);
+
+      directDownloadLink.href = lastObjectUrl;
+      directDownloadLink.download = filename;
+      directDownloadLink.textContent = `Download: ${filename}`;
+      resultTitle.textContent = `Fertig (${(blob.size / 1024).toFixed(1)} KB)`;
+      resultBox.style.display = "block";
+
+      const testFile = new File([blob], filename, { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [testFile] })) {
+        shareBtn.style.display = "block";
+      } else {
+        shareBtn.style.display = "none";
+      }
+    }
+
+    function triggerDownload(blob, filename) {
+      updateResultUI(blob, filename);
+      const a = document.createElement("a");
+      a.href = lastObjectUrl;
+      a.download = filename;
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+    }
+
+    async function saveWithFolderPicker(blob, filename, ext) {
+      if (typeof window.showSaveFilePicker === "function") {
+        try {
+          const mime = MIME_TYPES[ext] || blob.type || "application/octet-stream";
+          const handle = await window.showSaveFilePicker({
+            suggestedName: filename,
+            types: [{
+              description: `${ext.toUpperCase()}-Datei`,
+              accept: { [mime]: [`.${ext}`] }
+            }]
+          });
+          const writable = await handle.createWritable();
+          await writable.write(blob);
+          await writable.close();
+          statusEl.textContent = `Erfolgreich im gewählten Ordner gespeichert: ${handle.name}`;
+          return true;
+        } catch (err) {
+          if (err && err.name === "AbortError") {
+            statusEl.textContent = "Speichern abgebrochen.";
+            return true;
+          }
+          console.warn("showSaveFilePicker nicht verfügbar/blockiert, nutze Standard-Download:", err);
+        }
+      }
+      triggerDownload(blob, filename);
+      statusEl.textContent = "Ordner-Auswahl in dieser Browser-Umgebung blockiert – Standard-Download gestartet.";
+      return false;
+    }
+
+    async function runConversion(useFolderPicker) {
+      if (!currentFile || !detectedFormat) return;
+      const target = targetSelect.value, src = detectedFormat;
+      const baseName = currentFile.name.replace(/\.[^/.]+$/, "");
+      let outName = `${baseName}.${target}`;
+      forceExt = null;
+      let handle = null;
+      // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
+      if (useFolderPicker && window.showSaveFilePicker && !(src === "pdf" && (target === "png" || target === "jpg"))) {
+        try {
+          handle = await window.showSaveFilePicker({ suggestedName: outName,
+            types: [{ description: target.toUpperCase() + "-Datei", accept: { [MIME_TYPES[target]]: ["." + target] } }] });
+        } catch (err) {
+          if (err && err.name === "AbortError") { statusEl.textContent = "Speichern abgebrochen."; return; }
+        }
+      }
+      convertBtn.disabled = true; saveAsBtn.disabled = true;
+      statusEl.textContent = "Konvertiere lokal im Browser...";
+      try {
+        const outBlob = await buildOutputBlob(target);
+        if (forceExt) outName = `${baseName}.${forceExt}`;
+        updateResultUI(outBlob, outName);
+        if (handle) {
+          const w = await handle.createWritable(); await w.write(outBlob); await w.close();
+          statusEl.textContent = `Gespeichert: ${handle.name}`;
+        } else {
+          triggerDownload(outBlob, outName);
+          statusEl.textContent = useFolderPicker ? "Ordnerwahl hier nicht verfügbar – Download gestartet (oder „Teilen“ nutzen)." : `Konvertiert: ${outName}`;
+        }
+      } catch (err) {
+        statusEl.textContent = `Fehler: ${err.message || err}`;
+      } finally {
+        convertBtn.disabled = false; saveAsBtn.disabled = false;
+      }
+    }
+
+    convertBtn.addEventListener("click", () => runConversion(false));
+    saveAsBtn.addEventListener("click", () => runConversion(true));
+
+    resultSaveAsBtn.addEventListener("click", async () => {
+      if (!lastOutputBlob || !lastOutputName) return;
+      const ext = lastOutputName.split(".").pop().toLowerCase();
+      await saveWithFolderPicker(lastOutputBlob, lastOutputName, ext);
+    });
+
+    shareBtn.addEventListener("click", async () => {
+      if (!lastOutputBlob || !lastOutputName) return;
+      try {
+        const file = new File([lastOutputBlob], lastOutputName, { type: lastOutputBlob.type });
+        await navigator.share({ files: [file], title: lastOutputName });
+      } catch (_) {}
+    });
+
+    function escapeHtml(s) {
+      return s.replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    }
+
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
