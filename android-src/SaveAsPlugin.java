@@ -12,6 +12,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -62,7 +63,7 @@ public class SaveAsPlugin extends Plugin {
 
     private void copy(String source, Uri target) throws IOException {
         try (
-            InputStream in = new FileInputStream(source);
+            InputStream in = new FileInputStream(cacheFile(source));
             OutputStream out = getContext().getContentResolver().openOutputStream(target)
         ) {
             if (out == null) throw new IOException("Kein Schreibzugriff");
@@ -70,6 +71,16 @@ public class SaveAsPlugin extends Plugin {
             int count;
             while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
         }
+    }
+
+    /** Nur Dateien aus dem App-Cache, damit niemand andere App-Dateien herauskopieren kann. */
+    private File cacheFile(String source) throws IOException {
+        File file = new File(source).getCanonicalFile();
+        String cache = getContext().getCacheDir().getCanonicalPath() + File.separator;
+        if (!file.getPath().startsWith(cache)) {
+            throw new IOException("Datei liegt nicht im App-Cache");
+        }
+        return file;
     }
 
     private void deleteIncomplete(Uri target) {

@@ -14,6 +14,13 @@ test('PDF → TXT behält Seitenmarken und Zeilenumbrüche', async () => {
   assert.match(t, /^--- Seite 1 ---\nHallo\n Welt/);
   assert.match(t, /--- Seite 2 ---\nSeite zwei$/);
 });
+test('PDFs werden ohne eval geöffnet', async () => {
+  for (const t of ['txt', 'png']) {
+    h.st.pdfOptions = null;
+    await h.convert(await h.sample('pdf'), t);
+    assert.equal(h.st.pdfOptions.isEvalSupported, false);
+  }
+});
 test('PDF → MD / HTML / DOCX', async () => {
   const f = await h.sample('pdf');
   assert.match(await text(await h.convert(f, 'md')), /Hallo Welt/);
