@@ -21,9 +21,9 @@ jobs:
         run: npm run cov
       - run: node make-www.js
       - run: npx cap add android
-      - run: npx cap sync android
       - name: App-Icons erzeugen
         run: npx --yes @capacitor/assets@3.0.5 generate --android --assetPath . --iconBackgroundColor '#0f172a' --iconBackgroundColorDark '#0f172a'
+      - run: npx cap sync android
       - name: Debug-APK bauen
         run: ./gradlew assembleDebug --no-daemon
         working-directory: android
