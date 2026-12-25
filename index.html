@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#0f172a" />
   <title>Local File Converter</title>
   <link rel="manifest" href="./manifest.json" />
@@ -10,7 +11,7 @@
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <script src="./lib/pdf-lib.min.js"></script>
   <script src="./lib/fontkit.umd.min.js"></script>
-  <script src="./lib/pdf.min.js"></script>
+  <script type="module" src="./lib/pdf.min.mjs"></script>
   <script src="./lib/mammoth.browser.min.js"></script>
   <script src="./lib/jszip.min.js"></script>
   <script src="./lib/marked.min.js"></script>
@@ -266,11 +267,6 @@
   </div>
 
   <script>
-    if (window.pdfjsLib) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "./lib/pdf.worker.min.js";
-    }
-
     const TARGET_MAP = {
       png:  ["jpg","webp","pdf","docx","ico","bmp","svg","zip"],
       jpg:  ["png","webp","pdf","docx","ico","bmp","svg","zip"],
@@ -623,8 +619,14 @@
       return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
     }
 
+    async function openPdf(file) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "./lib/pdf.worker.min.mjs";
+      // Kein eval: Eine präparierte PDF darf keinen Code ausführen
+      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+    }
+
     async function pdfToText(file) {
-      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const pdf = await openPdf(file);
       let text = "";
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
@@ -770,7 +772,7 @@ ${pageText}
 
       if (src === "pdf") {
         if (target === "png" || target === "jpg") {
-          const pdf = await pdfjsLib.getDocument({ data: await currentFile.arrayBuffer() }).promise;
+          const pdf = await openPdf(currentFile);
           const zip = new JSZip(), base = currentFile.name.replace(/\.[^.]+$/, "");
           const mime = target === "png" ? "image/png" : "image/jpeg";
           for (let i = 1; i <= pdf.numPages; i++) {
