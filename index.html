@@ -449,7 +449,10 @@
     async function handleSelectedFile(file) {
       if (!file) return;
       currentFile = file;
-      detectedFormat = await detectFormat(file);
+      detectedFormat = null;
+      const fmt = await detectFormat(file);
+      if (currentFile !== file) return; // inzwischen wurde eine andere Datei gewählt
+      detectedFormat = fmt;
 
       statusEl.textContent = "";
       resultBox.style.display = "none";
@@ -486,7 +489,7 @@
         const img = await new Promise((resolve, reject) => {
           const el = new Image();
           el.onload = () => resolve(el);
-          el.onerror = reject;
+          el.onerror = () => reject(new Error("Bild kann nicht gelesen werden (beschädigt oder nicht unterstützt)."));
           el.src = url;
         });
         let w = img.naturalWidth || img.width || 512;

@@ -75,6 +75,16 @@ test('Auswahl: unbekanntes Format sperrt die Buttons', async () => {
   assert.equal(h.el('qualityRow').style.display, 'none');
   assert.match(h.el('targetFormat').innerHTML, /Keine Zielformate/);
 });
+test('Schnell nacheinander gewählt: Die zuletzt gewählte Datei gewinnt', async () => {
+  const slow = h.file('# x', 'langsam.md'), slice = slow.slice.bind(slow);
+  slow.slice = (...a) => ({ arrayBuffer: async () => { await h.tick(50); return slice(...a).arrayBuffer(); } });
+  const first = h.win.handleSelectedFile(slow);
+  await h.pick(h.file('{}', 'schnell.json'));
+  await first;
+  assert.equal(h.get('currentFile').name, 'schnell.json');
+  assert.equal(h.get('detectedFormat'), 'json');
+  assert.match(h.el('fileInfo').textContent, /schnell\.json/);
+});
 test('Ohne Datei passiert nichts', async () => {
   await h.win.handleSelectedFile(undefined);
   assert.equal(h.get('currentFile'), null);

@@ -10,10 +10,11 @@
     "capacitor:sync:after": "node android-src/install.js"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.7.2",
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-instrument": "^6.0.3",
     "jsdom": "^29.1.1",
-    "@capacitor/cli": "^8.7.2"
+    "playwright-core": "^1.66.1"
   },
   "engines": {
     "node": ">=22.13"

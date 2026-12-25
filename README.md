@@ -29,11 +29,12 @@ Vor dem Konvertieren erscheint die Quelldatei, danach das Ergebnis (`showPreview
 
 ## Tests
 ```
-npm install      # einmalig (jsdom, Istanbul)
+npm install      # einmalig (jsdom, Istanbul, playwright-core)
 npm test         # alle Tests (node --test)
 npm run cov      # Tests + Coverage, schlägt unter 95 % fehl
 ```
 - `harness.js` lädt `index.html` in jsdom und ersetzt Canvas, Image, Blob-URLs, pdf.js, Downloads, Teilen und den Dateidialog. Die echten Bibliotheken aus `lib/` (pdf-lib, JSZip, mammoth, marked, turndown, fontkit) laufen echt.
-- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `project` (Offline-Dateien, Manifest, Service Worker, Matrix aller Konvertierungen).
+- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `project` (Offline-Dateien, Manifest, Service Worker, App-Paket, Matrix aller Konvertierungen), `browser` (echter Chrome).
+- `browser.test.js` startet einen installierten Chrome und prüft, was `harness.js` nur nachbildet: Bildausgabe, pdf.js, CSP, Offline-Betrieb und Downloads. Ohne Chrome werden diese Tests lokal übersprungen, in der CI schlagen sie fehl. Anderer Pfad: `CHROME_PATH=...`. Sie zählen nicht zur Coverage.
 - CI: `.github/workflows/tests.yml` läuft bei jedem Push.
-- Nicht automatisch getestet: echtes Aussehen, Touch-Gesten, echte Browser-Canvas-Ausgabe und pdf.js – das bitte von Hand auf dem Handy prüfen.
+- Nicht automatisch getestet: echtes Aussehen, Touch-Gesten, die Android-WebView und der Android-Code – das bitte von Hand auf dem Handy prüfen.
