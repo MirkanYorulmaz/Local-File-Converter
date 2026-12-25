@@ -17,7 +17,7 @@ const opts = { skip: !executablePath && !process.env.CI && 'Chrome nicht gefunde
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
   '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
-let server, base, browser, context, page, problems, requests;
+let server, foreign, foreignHits = 0, base, browser, context, page, problems, requests;
 
 before(async () => {
   if (opts.skip) return;
@@ -30,12 +30,16 @@ before(async () => {
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   base = `http://127.0.0.1:${server.address().port}/`;
+  foreign = http.createServer((req, res) => { foreignHits++; res.end(); });
+  await new Promise(r => foreign.listen(0, '127.0.0.1', r));
   browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
 });
 after(async () => {
   await browser?.close();
   server?.closeAllConnections();
   server?.close();
+  foreign?.closeAllConnections();
+  foreign?.close();
 });
 beforeEach(async () => {
   if (opts.skip) return;
@@ -171,13 +175,19 @@ test('Chrome: Bedienung von der Auswahl bis zum Download, „Zurück“ schließ
 });
 
 test('Chrome: präparierte Dateien führen weder in der Vorschau noch im Ergebnis Code aus', opts, async () => {
+  // Eigener „fremder“ Server: Chrome meldet auch Aufrufe, die die CSP sperrt. Entscheidend ist, was wirklich ankommt.
+  const spy = `http://127.0.0.1:${foreign.address().port}/x.png`;
   const evil = '# Hallo\n\n<img src=x onerror="top.hacked=1"><script>top.hacked=1</script><svg onload="top.hacked=1"></svg>'
-    + '<a href="java&#10;script:top.hacked=1">Link</a><iframe srcdoc="<script>top.hacked=1</script>"></iframe><img src="http://boese.example/x.png">';
+    + '<a href="java&#10;script:top.hacked=1">Link</a><iframe srcdoc="<script>top.hacked=1</script>"></iframe><img src="' + spy + '">';
   await pick('boese.html', evil);
+  // „load“ kommt erst, wenn alle Bilder der Vorschau geladen oder gesperrt sind
+  const frame = await (await page.waitForSelector('#previewBox iframe')).contentFrame();
+  await frame.waitForSelector('text=Hallo');
+  await frame.waitForLoadState('load');
   const html = (await convert('boese.md', evil, 'html')).toString();
   assert.match(html, /Hallo/);
   assert.equal(await page.evaluate(() => window.hacked), undefined);
-  assert.deepEqual(requests.filter(u => /^https?:/.test(u) && !u.startsWith(base)), []);
+  assert.equal(foreignHits, 0);
 
   // Ergebnis ohne die schützende CSP öffnen: Schon das Bereinigen allein muss reichen
   const result = await context.newPage();
