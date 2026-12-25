@@ -23,7 +23,7 @@ class TestFile extends NodeBlob {
 const JPEG = new Uint8Array([0xff,0xd8,0xff,0xc0,0x00,0x11,0x08,0x00,0x02,0x00,0x03,0x03,1,0x11,0,2,0x11,0,3,0x11,0,0xff,0xd9]);
 const jpegFor = (w, h) => { const j = new Uint8Array(JPEG); j[7] = h >> 8; j[8] = h & 255; j[9] = w >> 8; j[10] = w & 255; return j; };
 const PNG = new Uint8Array([137,80,78,71,13,10,26,10,...new Array(24).fill(0)]);
-const LIBS = ['pdf-lib.min.js','fontkit.umd.min.js','jszip.min.js','marked.min.js','turndown.js','mammoth.browser.min.js'];
+const LIBS = ['pdf-lib.min.js','fontkit.umd.min.js','jszip.min.js','marked.min.js','turndown.js','purify.min.js','mammoth.browser.min.js'];
 
 async function load(opts = {}) {
   const html = read('index.html');

@@ -5,7 +5,7 @@ Alles läuft lokal im Browser, alle Bibliotheken liegen in `lib/` (auch offline 
 `python3 -m http.server 8080` im Ordner, dann http://localhost:8080 öffnen (für PWA/Service Worker per HTTPS oder localhost).
 
 ## Dateien
-`index.html`, `manifest.json`, `sw.js`, Icons (`icon*.png`, `icon.svg`), `lib/` (pdf-lib, fontkit, pdf.js, mammoth, JSZip, marked, turndown, DejaVuSans).
+`index.html`, `manifest.json`, `sw.js`, Icons (`icon*.png`, `icon.svg`), `lib/` (pdf-lib, fontkit, pdf.js, mammoth, JSZip, marked, turndown, DOMPurify, DejaVuSans).
 
 ## Android-APK (Capacitor)
 Die fertige APK liegt unter [Releases](https://github.com/MirkanYorulmaz/Local-File-Converter/releases/latest). `.github/workflows/build-apk.yml` baut sie bei jedem Push auf `main`: Tests, `www/` erzeugen, Android-Projekt anlegen, Icons erzeugen, Version setzen, bauen. Ein zweiter Job signiert die APK und erstellt das Release. Nur er bekommt den Signaturschlüssel und Schreibrechte.

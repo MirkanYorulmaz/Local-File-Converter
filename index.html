@@ -16,6 +16,7 @@
   <script src="./lib/jszip.min.js"></script>
   <script src="./lib/marked.min.js"></script>
   <script src="./lib/turndown.js"></script>
+  <script src="./lib/purify.min.js"></script>
   <style>
     :root {
       --bg: #0f172a;
@@ -764,21 +765,14 @@ ${pageText}
       return t.replace(/^\uFEFF/, "");
     };
     const wrapHtml = body => `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokument</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}pre{background:#f4f4f4;padding:8px;overflow:auto;white-space:pre-wrap}img{max-width:100%}</style></head><body>${body}</body></html>`;
-    // Entfernt alles, was beim Öffnen der erzeugten HTML-Datei Code ausführen könnte
-    const cleanHtml = h => {
-      const d = new DOMParser().parseFromString(h, "text/html");
-      d.querySelectorAll("script,iframe,frame,object,embed,base,meta,link,animate,set").forEach(e => e.remove());
-      d.querySelectorAll("*").forEach(e => [...e.attributes].forEach(a => {
-        const url = a.value.replace(/[\u0000-\u0020]/g, "").toLowerCase();
-        if (/^on/i.test(a.name) || /^(javascript|vbscript|data:text\/html)/.test(url)) e.removeAttribute(a.name);
-      }));
-      return d.body.innerHTML;
-    };
+    // Entfernt alles, was beim Öffnen der erzeugten HTML-Datei Code ausführen könnte.
+    // SANITIZE_DOM würde Sprungmarken wie id="links" löschen und schützt nur Seiten mit eigenen Skripten.
+    const cleanHtml = h => DOMPurify.sanitize(h, { ADD_ATTR: ["target"], ALLOW_UNKNOWN_PROTOCOLS: true, SANITIZE_DOM: false });
+    // Nur der reine Text wird weiterverwendet, deshalb darf außer Skripten und Stilen kein Inhalt verloren gehen
     const htmlToText = h => {
-      const d = new DOMParser().parseFromString(h, "text/html");
-      d.querySelectorAll("script,style").forEach(e => e.remove());
-      d.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
-      return (d.body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
+      const body = DOMPurify.sanitize(h, { RETURN_DOM: true, SAFE_FOR_XML: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] });
+      body.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
+      return (body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
     };
     const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(h);
     function parseCsv(t) {
