@@ -29,6 +29,11 @@ test('toCsv: Quoting von Trennzeichen und Anführungszeichen', () => {
 test('htmlToText entfernt Skripte und trennt Blöcke', () => {
   assert.equal(h.get('htmlToText')('<h1>T</h1><p>a</p><script>x()</script><p>b</p>'), 'T\na\nb');
 });
+test('htmlToMd maskiert Backslashes in Linkziel und Linktitel', () => {
+  const md = h.get('htmlToMd')('<p><a href="a\\" title="C:\\">x</a></p>');
+  assert.equal(md, '[x](a\\\\ "C:\\\\")');
+  assert.match(h.win.marked.parse(md), /title="C:\\"/);
+});
 test('htmlToMd erzeugt Markdown', () => {
   assert.equal(h.get('htmlToMd')('<h1>Titel</h1><p>Text <strong>fett</strong></p>'), '# Titel\n\nText **fett**');
 });
