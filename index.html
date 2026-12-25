@@ -782,19 +782,45 @@ ${pageText}
     };
     const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(h);
     function parseCsv(t) {
-      const first = t.split("\n")[0];
+      // Trennzeichen in Anführungszeichen zählen nicht mit
+      const first = t.slice(0, 65536).replace(/(^|[;,\t\r\n])[ ]*"(?:[^"]|"")*"/g, "$1").split(/[\r\n]/)[0];
       const d = [";", "\t", ","].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
       const rows = []; let r = [], f = "", q = false;
       for (let i = 0; i < t.length; i++) {
         const c = t[i];
         if (q) { if (c === '"') { if (t[i + 1] === '"') { f += '"'; i++; } else q = false; } else f += c; }
-        else if (c === '"') q = true;
+        else if (c === '"' && !f.trim()) q = true; // mitten im Feld ist es ein normales Zeichen, z. B. 27"
         else if (c === d) { r.push(f); f = ""; }
         else if (c === "\n" || c === "\r") { if (c === "\r" && t[i + 1] === "\n") i++; r.push(f); rows.push(r); r = []; f = ""; }
         else f += c;
       }
       if (f || r.length) { r.push(f); rows.push(r); }
       return rows.filter(x => x.some(v => v !== ""));
+    }
+    // Spaltennamen für JSON: doppelte werden nummeriert, Werte ohne Überschrift bekommen „Spalte N“.
+    // Spalten ohne Namen und ohne Werte (z. B. durch ein Trennzeichen am Zeilenende) entfallen.
+    function csvToObjects(rows) {
+      const [head = [], ...body] = rows;
+      const width = rows.reduce((n, r) => Math.max(n, r.length), 0), used = new Set(head), seen = new Set(), columns = [];
+      for (let i = 0; i < width; i++) {
+        if (!head[i] && !body.some(r => r[i])) continue;
+        const name = head[i] || `Spalte ${i + 1}`;
+        let key = name;
+        if (seen.has(key) || (!head[i] && used.has(key))) for (let n = 2; used.has(key) || seen.has(key); n++) key = `${name}_${n}`;
+        seen.add(key);
+        columns.push([key, i]);
+      }
+      return body.map(r => Object.fromEntries(columns.map(([key, i]) => [key, r[i] ?? ""])));
+    }
+    // Zahlen, die JavaScript runden oder umschreiben würde (z. B. lange IDs), bleiben wie in der Datei
+    const parseJson = t => JSON.parse(t, (k, v, ctx) =>
+      typeof v === "number" && ctx?.source && JSON.rawJSON && ctx.source !== String(v) ? JSON.rawJSON(ctx.source) : v);
+    function jsonToRows(o) {
+      const isRecord = x => x !== null && typeof x === "object" && !JSON.isRawJSON?.(x);
+      const items = (Array.isArray(o) ? o : [o]).map(x => isRecord(x) ? x : { Wert: x }); // einfache Werte: Spalte „Wert“
+      const keys = [...new Set(items.flatMap(x => Object.keys(x)))];
+      const cell = v => typeof v === "object" && v !== null ? JSON.stringify(v) : (v ?? "");
+      return [keys, ...items.map(x => keys.map(k => cell(Object.hasOwn(x, k) ? x[k] : "")))];
     }
     // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
     const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
@@ -1030,19 +1056,12 @@ ${pageText}
         else if (src === "html") html = raw;
         else if (src === "csv") {
           const rows = parseCsv(raw);
-          if (target === "json") {
-            const [h, ...bd] = rows;
-            return T(JSON.stringify(bd.map(r => Object.fromEntries(h.map((k, i) => [k, r[i] ?? ""]))), null, 2), "application/json");
-          }
+          if (target === "json") return T(JSON.stringify(csvToObjects(rows), null, 2), "application/json");
           html = "<table>" + rows.map((r, i) => "<tr>" + r.map(c => `<${i ? "td" : "th"}>${escapeHtml(c)}</${i ? "td" : "th"}>`).join("") + "</tr>").join("") + "</table>";
           text = rows.map(r => r.join("\t")).join("\n");
         } else if (src === "json") {
-          const o = JSON.parse(raw);
-          if (target === "csv") {
-            const a = Array.isArray(o) ? o : [o];
-            const keys = [...new Set(a.flatMap(x => Object.keys(x)))];
-            return T(toCsv([keys, ...a.map(x => keys.map(k => typeof x[k] === "object" && x[k] !== null ? JSON.stringify(x[k]) : (x[k] ?? "")))]), "text/csv");
-          }
+          const o = parseJson(raw);
+          if (target === "csv") return T(toCsv(jsonToRows(o)), "text/csv");
           text = JSON.stringify(o, null, 2);
           html = "<pre>" + escapeHtml(text) + "</pre>";
         } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
