@@ -91,7 +91,7 @@ async function load(opts = {}) {
   };
   win.HTMLAnchorElement.prototype.click = function () { st.clicks.push({ href: this.href, download: this.download }); };
   win.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: o => (st.pdfOptions = o, { promise: Promise.resolve({
-    numPages: st.pdfPages.length,
+    numPages: st.pdfPages.length, destroy: () => { st.pdfDestroyed = (st.pdfDestroyed || 0) + 1; },
     getPage: async i => ({ getTextContent: async () => ({ items: st.pdfPages[i - 1] }),
       getViewport: ({ scale }) => ({ width: 50 * scale, height: 70 * scale }),
       render: () => ({ promise: Promise.resolve() }) }) }) }) };
@@ -128,7 +128,9 @@ async function load(opts = {}) {
       if (kind === 'docx') return h.file(await h.bytes(await win.textToDocxBlob('Überschrift\nZeile & <x>')), 'a.docx');
       throw new Error('kein Sample für ' + kind);
     },
-    finish() {
+    async finish() {
+      // Laufende Vorschauen abwarten, sonst greifen sie auf das geschlossene Fenster zu
+      for (let i = 0; i < 200 && /Vorschau wird geladen/.test(win.document.body.textContent); i++) await h.tick(10);
       if (COV) {
         fs.mkdirSync(path.join(__dirname, '.nyc_output'), { recursive: true });
         fs.writeFileSync(path.join(__dirname, '.nyc_output', `${process.pid}-${Date.now()}-${Math.random()}.json`),

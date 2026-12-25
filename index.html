@@ -114,18 +114,59 @@
       line-height: 1.5;
     }
     .meta strong { color: var(--text); }
-    .preview-box {
-      margin-top: 12px;
-      text-align: center;
+    .preview-box:empty { display: none; }
+    .preview-box { margin: 12px 0; }
+    .preview-head {
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 6px;
     }
-    .preview-box img {
+    .preview-head strong { color: var(--text); }
+    .preview-body { text-align: center; cursor: zoom-in; }
+    .preview-item {
       max-width: 100%;
-      max-height: 180px;
+      max-height: 220px;
       border-radius: 8px;
       border: 1px solid var(--border);
-      object-fit: contain;
-      background: #020617;
     }
+    img.preview-item, canvas.preview-item { object-fit: contain; background: #020617; }
+    iframe.preview-item {
+      display: block;
+      width: 100%;
+      height: 220px;
+      background: #fff;
+      pointer-events: none; /* Antippen öffnet die Großansicht */
+    }
+    pre.preview-item, div.preview-item {
+      margin: 0;
+      padding: 10px;
+      overflow: hidden;
+      text-align: left;
+      font-size: 0.8rem;
+      line-height: 1.4;
+      background: var(--card-alt);
+    }
+    pre.preview-item { font-family: ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+    .preview-item .preview-item { display: block; max-height: 130px; margin-bottom: 8px; } /* Bild in der ZIP-Liste */
+    .preview-item table { border-collapse: collapse; }
+    .preview-item td, .preview-item th { border: 1px solid var(--border); padding: 4px 8px; white-space: nowrap; }
+    #previewDialog {
+      width: 100%;
+      height: 100%;
+      max-width: none;
+      max-height: none;
+      margin: 0;
+      border: none;
+      padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+      background: var(--bg);
+      color: var(--text);
+    }
+    #previewDialog[open] { display: flex; flex-direction: column; gap: 10px; }
+    #previewLarge { flex: 1; min-height: 0; overflow: auto; text-align: center; }
+    #previewLarge .preview-item { max-height: none; }
+    #previewLarge iframe.preview-item { height: 100%; pointer-events: auto; }
+    #previewLarge div.preview-item { overflow: auto; }
+    #previewLarge .zoomed { max-width: none; }
     label.field-label {
       font-size: 0.9rem;
       font-weight: 600;
@@ -254,6 +295,7 @@
 
         <div class="result-box" id="resultBox">
           <div class="title" id="resultTitle">Datei bereit</div>
+          <div class="preview-box" id="resultPreview"></div>
           <a id="directDownloadLink" class="btn-link" href="#" download>Datei öffnen / speichern</a>
           <button id="resultSaveAsBtn" class="secondary" type="button">Speicherort wählen...</button>
           <button id="shareBtn" class="secondary" type="button" style="display:none;">Teilen</button>
@@ -265,6 +307,11 @@
       </div>
     </div>
   </div>
+
+  <dialog id="previewDialog" aria-label="Vorschau">
+    <div id="previewLarge"></div>
+    <button id="previewClose" class="secondary" type="button">Schließen</button>
+  </dialog>
 
   <script>
     const TARGET_MAP = {
@@ -321,6 +368,9 @@
     const dropZone = document.getElementById("dropZone");
     const fileInfo = document.getElementById("fileInfo");
     const previewBox = document.getElementById("previewBox");
+    const resultPreview = document.getElementById("resultPreview");
+    const previewDialog = document.getElementById("previewDialog");
+    const previewLarge = document.getElementById("previewLarge");
     const targetSelect = document.getElementById("targetFormat");
     const qualityRow = document.getElementById("qualityRow");
     const qualityRange = document.getElementById("qualityRange");
@@ -403,7 +453,7 @@
 
       statusEl.textContent = "";
       resultBox.style.display = "none";
-      previewBox.innerHTML = "";
+      clearPreview(resultPreview);
 
       fileInfo.innerHTML = `
         <div><strong>Datei:</strong> ${escapeHtml(file.name)}</div>
@@ -411,14 +461,7 @@
         <div><strong>Erkanntes Format:</strong> ${escapeHtml(detectedFormat.toUpperCase())}</div>
       `;
 
-      if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(detectedFormat)) {
-        const url = URL.createObjectURL(file);
-        const img = document.createElement("img");
-        img.src = url;
-        img.onload = () => URL.revokeObjectURL(url);
-        previewBox.appendChild(img);
-      }
-
+      showPreview(previewBox, "Vorher", file, detectedFormat);
       populateTargets(detectedFormat);
     }
 
@@ -709,10 +752,11 @@ ${pageText}
       return new Blob([await pdf.save()], { type: "application/pdf" });
     }
 
-    const readText = async f => {
+    // partial: Der Text ist nur ein Ausschnitt und darf mitten in einem Zeichen enden
+    const readText = async (f, partial = false) => {
       const buf = await f.arrayBuffer();
       let t;
-      try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+      try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf, { stream: partial }); }
       catch { t = new TextDecoder("windows-1252").decode(buf); }
       return t.replace(/^\uFEFF/, "");
     };
@@ -755,6 +799,161 @@ ${pageText}
       const s = csvSafe(String(v));
       return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }).join(";")).join("\r\n");
+
+    // ---------- Vorschau ----------
+    // Große Dateien werden nur angeschnitten oder gar nicht angezeigt, damit das Handy nicht hängt
+    const PREVIEW_TEXT = 64 * 1024, PREVIEW_HTML = 2 * 1024 * 1024, PREVIEW_ZIP = 50 * 1024 * 1024;
+    const PREVIEW_ROWS = 50, PREVIEW_COLS = 20;
+
+    function el(tag, className, text) {
+      const e = document.createElement(tag);
+      if (className) e.className = className;
+      if (text !== undefined) e.textContent = text;
+      return e;
+    }
+
+    function previewImage(blob, setInfo) {
+      const url = URL.createObjectURL(blob), img = el("img", "preview-item");
+      img.alt = "Vorschau";
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        if (img.naturalWidth) setInfo(`${img.naturalWidth} × ${img.naturalHeight} Pixel`);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        img.replaceWith(el("div", "preview-item", "Keine Vorschau möglich"));
+      };
+      img.src = url;
+      return img;
+    }
+
+    // Dateiinhalte sind nicht vertrauenswürdig: Die leere sandbox sperrt Skripte, Formulare und Pop-ups,
+    // die CSP dieser Seite gilt im Rahmen weiter und sperrt fremde Server.
+    // Links entfallen, weil die Android-App sie sonst im Browser öffnen würde.
+    function previewFrame(html) {
+      const d = new DOMParser().parseFromString(html, "text/html");
+      d.querySelectorAll("script,iframe,frame,object,embed,base,meta,link").forEach(e => e.remove());
+      d.querySelectorAll("a,area").forEach(e => { e.removeAttribute("href"); e.removeAttribute("xlink:href"); });
+      const f = el("iframe", "preview-item");
+      f.setAttribute("sandbox", "");
+      f.title = "Vorschau";
+      f.srcdoc = "<!DOCTYPE html>" + d.documentElement.outerHTML;
+      return f;
+    }
+
+    function previewTable(rows) {
+      const box = el("div", "preview-item"), table = el("table");
+      rows.slice(0, PREVIEW_ROWS).forEach((r, i) => {
+        const tr = el("tr");
+        r.slice(0, PREVIEW_COLS).forEach(c => tr.append(el(i ? "td" : "th", "", c)));
+        table.append(tr);
+      });
+      box.append(table);
+      return box;
+    }
+
+    async function previewPdf(blob, setInfo) {
+      const pdf = await openPdf(blob);
+      try {
+        const page = await pdf.getPage(1), size = page.getViewport({ scale: 1 });
+        const viewport = page.getViewport({ scale: Math.min(1200 / size.width, 1800 / size.height) });
+        const canvas = el("canvas", "preview-item");
+        canvas.width = viewport.width; canvas.height = viewport.height;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height);
+        await page.render({ canvasContext: ctx, viewport }).promise;
+        setInfo(pdf.numPages === 1 ? "1 Seite" : `Seite 1 von ${pdf.numPages}`);
+        return canvas;
+      } finally {
+        pdf.destroy();
+      }
+    }
+
+    async function previewZip(blob, setInfo) {
+      if (blob.size > PREVIEW_ZIP) throw new Error("ZIP zu groß");
+      const files = Object.values((await JSZip.loadAsync(blob)).files).filter(f => !f.dir);
+      setInfo(files.length === 1 ? "1 Datei" : `${files.length} Dateien`);
+      const box = el("div", "preview-item");
+      const ext = files[0].name.split(".").pop().toLowerCase();
+      if (["png", "jpg"].includes(ext)) box.append(previewImage(new Blob([await files[0].async("arraybuffer")], { type: MIME_TYPES[ext] }), () => {}));
+      files.slice(0, PREVIEW_ROWS).forEach(f => box.append(el("div", "", f.name)));
+      if (files.length > PREVIEW_ROWS) box.append(el("div", "", `… und ${files.length - PREVIEW_ROWS} weitere`));
+      return box;
+    }
+
+    async function buildPreview(blob, fmt, setInfo) {
+      if (["png", "jpg", "webp", "bmp", "gif", "svg", "ico"].includes(fmt)) return previewImage(blob, setInfo);
+      if (fmt === "pdf") return await previewPdf(blob, setInfo);
+      if (fmt === "zip") return await previewZip(blob, setInfo);
+      if (fmt === "docx") {
+        setInfo("Layout kann in Word abweichen");
+        return previewFrame(wrapHtml((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value));
+      }
+      const max = fmt === "html" ? PREVIEW_HTML : PREVIEW_TEXT, cut = blob.size > max;
+      const text = await readText(cut ? blob.slice(0, max) : blob, cut);
+      if (cut) setInfo("Anfang der Datei");
+      if (fmt === "html") return previewFrame(text);
+      if (fmt === "csv") {
+        const rows = parseCsv(text);
+        if (rows.length > PREVIEW_ROWS) setInfo(`Erste ${PREVIEW_ROWS} Zeilen`);
+        return previewTable(rows);
+      }
+      return el("pre", "preview-item", text);
+    }
+
+    function clearPreview(box) {
+      box._job = null;
+      box.replaceChildren();
+    }
+
+    // Die Vorschau ist nur Beiwerk: Fehler landen im Vorschaufeld und stören die Konvertierung nicht
+    async function showPreview(box, title, blob, fmt) {
+      clearPreview(box);
+      if (!FORMAT_LABELS[fmt] && fmt !== "gif") return;
+      const job = box._job = {};
+      const head = el("div", "preview-head"), info = el("span");
+      head.append(el("strong", "", title), info);
+      const body = el("div", "preview-body", "Vorschau wird geladen ...");
+      box.append(head, body);
+      let item;
+      try {
+        item = await buildPreview(blob, fmt, t => { info.textContent = ` · ${t}`; });
+      } catch (err) {
+        console.warn("Vorschau nicht möglich:", err);
+        info.textContent = "";
+      }
+      if (box._job !== job) return; // inzwischen wurde etwas anderes gewählt
+      body.replaceChildren(item || el("div", "preview-item", "Keine Vorschau möglich"));
+      if (!item) return;
+      const open = el("button", "secondary", "Groß ansehen");
+      open.type = "button";
+      open.addEventListener("click", () => openLarge(body));
+      body.addEventListener("click", () => openLarge(body));
+      box.append(open);
+    }
+
+    // Die Großansicht zeigt dasselbe Element, es wird nur umgehängt. So wird nichts doppelt geladen.
+    let largeFrom = null;
+    function openLarge(body) {
+      if (previewDialog.open || !body.firstChild) return;
+      largeFrom = body;
+      previewLarge.replaceChildren(body.firstChild);
+      previewDialog.showModal();
+      previewLarge.scrollTo?.(0, 0);
+      history.pushState({ preview: true }, ""); // „Zurück“ schließt die Großansicht statt der App
+    }
+    previewDialog.addEventListener("close", () => {
+      const item = previewLarge.firstChild;
+      item.classList.remove("zoomed");
+      largeFrom.replaceChildren(item);
+      if (history.state?.preview) history.back();
+    });
+    window.addEventListener("popstate", () => { if (previewDialog.open) previewDialog.close(); });
+    document.getElementById("previewClose").addEventListener("click", () => previewDialog.close());
+    // Antippen wechselt zwischen Bildschirmbreite und voller Auflösung
+    previewLarge.addEventListener("click", e => {
+      if (e.target.matches("img,canvas")) e.target.classList.toggle("zoomed");
+    });
 
     async function buildOutputBlob(target) {
       const src = detectedFormat;
@@ -984,6 +1183,7 @@ ${pageText}
         const outBlob = await buildOutputBlob(target);
         if (forceExt) outName = `${baseName}.${forceExt}`;
         updateResultUI(outBlob, outName);
+        showPreview(resultPreview, "Nachher", outBlob, forceExt || target);
         if (handle) {
           const w = await handle.createWritable(); await w.write(outBlob); await w.close();
           statusEl.textContent = `Gespeichert: ${handle.name}`;
