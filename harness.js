@@ -98,6 +98,7 @@ async function load(opts = {}) {
   if (opts.sw) Object.defineProperty(win.navigator, 'serviceWorker', { configurable: true, value: {
     register: u => { st.swRegs.push(u); return opts.swFail ? Promise.reject(new Error('x')) : Promise.resolve(); } } });
 
+  if (opts.capacitor) win.Capacitor = opts.capacitor;
   LIBS.forEach(f => script(f, read('lib/' + f)).runInContext(ctx));
   const code = m[1];
   script('app' + (COV ? '-cov' : ''), COV ? instrumenter.instrumentSync(code, 'index.html') : code).runInContext(ctx);
