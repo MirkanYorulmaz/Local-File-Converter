@@ -29,7 +29,8 @@ async function load(opts = {}) {
   const html = read('index.html');
   const m = html.match(/<script>\n([\s\S]*?)<\/script>\s*<\/body>/);
   if (!m) throw new Error('Inline-Skript in index.html nicht gefunden');
-  const dom = new JSDOM(html.replace(/<script[\s\S]*?<\/script>/g, ''),
+  // "outside-only" führt die Skripte der Seite nicht aus, das passiert unten gezielt
+  const dom = new JSDOM(html,
     { url: 'http://localhost/', runScripts: 'outside-only', pretendToBeVisual: true });
   const win = dom.window, ctx = dom.getInternalVMContext();
   const st = { clicks: [], created: [], revoked: [], toBlobCalls: [], ctxs: [], imageSrcs: [], swRegs: [],
