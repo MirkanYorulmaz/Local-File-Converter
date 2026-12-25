@@ -737,7 +737,12 @@ ${pageText}
       if (f || r.length) { r.push(f); rows.push(r); }
       return rows.filter(x => x.some(v => v !== ""));
     }
-    const toCsv = rows => rows.map(r => r.map(v => /[";\n,]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(";")).join("\r\n");
+    // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
+    const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
+    const toCsv = rows => rows.map(r => r.map(v => {
+      const s = csvSafe(String(v));
+      return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(";")).join("\r\n");
 
     async function buildOutputBlob(target) {
       const src = detectedFormat;
