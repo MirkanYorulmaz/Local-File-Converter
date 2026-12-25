@@ -92,6 +92,15 @@ test('JSON → CSV (Union der Schlüssel, verschachtelt, null)', async () => {
   assert.equal(r, 'a;b;c\r\n1;"{""x"":2}";\r\n3;;"t;x"\r\n;;');
   assert.equal(await text(await conv('json', 'csv', '{"a":1}')), 'a\r\n1');
 });
+test('JSON → CSV entschärft Formeln, lässt Zahlen aber unverändert', async () => {
+  const csv = async v => (await text(await conv('json', 'csv', JSON.stringify([{ a: v }])))).slice(3);
+  for (const f of ['=1+1', '+A1', '-A1', '@SUM(A1)', '\t=1']) assert.equal(await csv(f), "'" + f);
+  assert.equal(await csv('=A1&"x"'), `"'=A1&""x"""`);
+  assert.equal(await csv('x\r=1'), '"x\r=1"');
+  for (const n of [-5, -1.5, -1e-7, '+49', 'a=b']) assert.equal(await csv(n), String(n));
+  assert.equal(await csv('-3,5'), '"-3,5"');
+  assert.equal(await text(await conv('json', 'csv', '{"=x":1}')), "'=x\r\n1");
+});
 test('JSON → TXT / HTML (formatiert); ungültiges JSON wirft', async () => {
   assert.equal(await text(await conv('json', 'txt', '{"a":1}')), '{\n  "a": 1\n}');
   assert.match(await text(await conv('json', 'html', '{"a":1}')), /<pre>/);
