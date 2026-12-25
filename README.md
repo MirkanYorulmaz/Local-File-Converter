@@ -24,6 +24,9 @@ npx cap add android
 npx cap sync android
 ```
 
+## Vorschau
+Vor dem Konvertieren erscheint die Quelldatei, danach das Ergebnis (`showPreview` in `index.html`). Dateiinhalte sind nicht vertrauenswürdig: HTML und DOCX laufen in einem `iframe` mit leerer `sandbox`, alles andere wird als Text, Tabelle, Bild oder Canvas eingefügt. Große Dateien werden nur angeschnitten. „Zurück“ schließt in der App zuerst die Großansicht (`android-src/MainActivity.java`).
+
 ## Tests
 ```
 npm install      # einmalig (jsdom, Istanbul)
@@ -31,6 +34,6 @@ npm test         # alle Tests (node --test)
 npm run cov      # Tests + Coverage, schlägt unter 95 % fehl
 ```
 - `harness.js` lädt `index.html` in jsdom und ersetzt Canvas, Image, Blob-URLs, pdf.js, Downloads, Teilen und den Dateidialog. Die echten Bibliotheken aus `lib/` (pdf-lib, JSZip, mammoth, marked, turndown, fontkit) laufen echt.
-- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `project` (Offline-Dateien, Manifest, Service Worker, Matrix aller Konvertierungen).
+- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `project` (Offline-Dateien, Manifest, Service Worker, Matrix aller Konvertierungen).
 - CI: `.github/workflows/tests.yml` läuft bei jedem Push.
 - Nicht automatisch getestet: echtes Aussehen, Touch-Gesten, echte Browser-Canvas-Ausgabe und pdf.js – das bitte von Hand auf dem Handy prüfen.
