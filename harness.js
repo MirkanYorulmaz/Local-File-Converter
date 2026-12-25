@@ -90,7 +90,7 @@ async function load(opts = {}) {
     }
   };
   win.HTMLAnchorElement.prototype.click = function () { st.clicks.push({ href: this.href, download: this.download }); };
-  win.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: () => ({ promise: Promise.resolve({
+  win.pdfjsLib = { GlobalWorkerOptions: {}, getDocument: o => (st.pdfOptions = o, { promise: Promise.resolve({
     numPages: st.pdfPages.length,
     getPage: async i => ({ getTextContent: async () => ({ items: st.pdfPages[i - 1] }),
       getViewport: ({ scale }) => ({ width: 50 * scale, height: 70 * scale }),
@@ -98,6 +98,7 @@ async function load(opts = {}) {
   if (opts.sw) Object.defineProperty(win.navigator, 'serviceWorker', { configurable: true, value: {
     register: u => { st.swRegs.push(u); return opts.swFail ? Promise.reject(new Error('x')) : Promise.resolve(); } } });
 
+  if (opts.capacitor) win.Capacitor = opts.capacitor;
   LIBS.forEach(f => script(f, read('lib/' + f)).runInContext(ctx));
   const code = m[1];
   script('app' + (COV ? '-cov' : ''), COV ? instrumenter.instrumentSync(code, 'index.html') : code).runInContext(ctx);

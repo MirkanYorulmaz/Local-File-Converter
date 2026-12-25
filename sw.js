@@ -1,6 +1,6 @@
-const CACHE = "local-file-converter-v2";
+const CACHE = "local-file-converter-v3";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
-  "./lib/pdf-lib.min.js", "./lib/fontkit.umd.min.js", "./lib/pdf.min.js", "./lib/pdf.worker.min.js",
+  "./lib/pdf-lib.min.js", "./lib/fontkit.umd.min.js", "./lib/pdf.min.mjs", "./lib/pdf.worker.min.mjs",
   "./lib/mammoth.browser.min.js", "./lib/jszip.min.js", "./lib/marked.min.js", "./lib/turndown.js", "./lib/DejaVuSans.ttf"];
 
 self.addEventListener("install", e => {

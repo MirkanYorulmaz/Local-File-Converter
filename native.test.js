@@ -7,9 +7,13 @@ beforeEach(async () => { h = await load(); });
 afterEach(() => h.finish());
 
 function native(opts = {}) {
-  const n = h.st.native = { writes: [], shares: [], saves: [] };
+  const n = h.st.native = { writes: [], shares: [], saves: [], cache: new Set() };
   h.win.Capacitor = { isNativePlatform: () => !opts.web, Plugins: {
-    Filesystem: { writeFile: async o => { n.writes.push(o); return { uri: 'file:///cache/' + o.path }; } },
+    Filesystem: { rmdir: async o => {
+      if (o.path !== 'export' || o.directory !== 'CACHE' || !o.recursive) throw new Error('falscher Ordner');
+      if (!n.cache.size) throw new Error('Directory does not exist');
+      n.cache.clear();
+    }, writeFile: async o => { n.writes.push(o); n.cache.add(o.path); return { uri: 'file:///cache/' + o.path }; } },
     Share: { share: async o => {
       if (opts.cancel) throw new Error('Share canceled');
       if (opts.fail) throw new Error('kaputt');
@@ -42,10 +46,10 @@ test('Android: „Speicherort wählen“ nutzt den Android-Dialog statt showSave
   await h.run(await h.sample('txt'), 'html', true);
   await click('resultSaveAsBtn');
   const n = h.st.native;
-  assert.equal(n.writes[0].path, 'a.html');
+  assert.equal(n.writes[0].path, 'export/a.html');
   assert.equal(n.writes[0].directory, 'CACHE');
   assert.match(Buffer.from(n.writes[0].data, 'base64').toString(), /<pre>Hallo Welt/);
-  assert.deepEqual(h.plain(n.saves), [{ source: 'file:///cache/a.html', filename: 'a.html', mimeType: 'text/html' }]);
+  assert.deepEqual(h.plain(n.saves), [{ source: 'file:///cache/export/a.html', filename: 'a.html', mimeType: 'text/html' }]);
   assert.equal(h.el('status').textContent, 'Gespeichert: a.html');
 });
 test('Android: Abbrechen im Speicherdialog', async () => {
@@ -66,10 +70,34 @@ test('Android: „Teilen“ öffnet das Teilen-Menü, Abbrechen ist kein Fehler'
   native();
   await h.run(await h.sample('txt'), 'md');
   await click('shareBtn');
-  assert.equal(h.st.native.shares[0].url, 'file:///cache/a.md');
+  assert.equal(h.st.native.shares[0].url, 'file:///cache/export/a.md');
   native({ cancel: true });
   await click('shareBtn');
   assert.equal(h.el('status').textContent, 'Fertig: a.md');
+});
+test('Android: Zwischendatei ist nach dem Speichern weg, auch bei Abbruch und Fehler', async () => {
+  for (const opts of [{}, { cancel: true }, { fail: true }]) {
+    native(opts);
+    await h.run(await h.sample('txt'), 'md');
+    await click('resultSaveAsBtn');
+    assert.equal(h.st.native.writes.length, 1);
+    assert.equal(h.st.native.cache.size, 0);
+  }
+});
+test('Android: geteilte Datei bleibt lesbar und verschwindet bei der nächsten Ausgabe', async () => {
+  native();
+  await h.run(await h.sample('txt'), 'md');
+  await click('shareBtn');
+  assert.deepEqual([...h.st.native.cache], ['export/a.md']);
+  await h.run(await h.sample('txt'), 'html');
+  await click('shareBtn');
+  assert.deepEqual([...h.st.native.cache], ['export/a.html']);
+});
+test('Android: App-Start leert die Zwischendateien', async () => {
+  const calls = [];
+  const a = await load({ capacitor: { isNativePlatform: () => true, Plugins: { Filesystem: { rmdir: async o => { calls.push(o.path); } } } } });
+  assert.deepEqual(calls, ['export']);
+  a.finish();
 });
 test('Android: große Dateien werden vollständig (in Blöcken) kodiert', async () => {
   native();

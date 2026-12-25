@@ -15,6 +15,17 @@ test('index.html lädt nichts von externen Servern (100 % lokal/offline)', () =>
   assert.doesNotMatch(html, /<link[^>]+href="https?:/);
   for (const m of html.matchAll(/(?:src|href)="\.\/([^"#]+)"/g)) assert.ok(fs.existsSync(here(m[1])), m[1] + ' fehlt');
 });
+test('Content-Security-Policy erlaubt weder eval noch fremde Server', () => {
+  const csp = html.match(/http-equiv="Content-Security-Policy" content="([^"]+)"/)[1];
+  assert.match(csp, /default-src 'self'/);
+  assert.doesNotMatch(csp, /unsafe-eval|https?:|\*/);
+});
+test('pdf.js ist nicht von GHSA-wgrm-67xf-hhpq betroffen (ab 4.2.67) und passt zum Worker', () => {
+  const version = f => fs.readFileSync(here(f), 'utf8').match(/(?:const \w+|,\w+)=\"(\d+\.\d+\.\d+)\"/)[1];
+  const v = version('lib/pdf.min.mjs'), [major, minor] = v.split('.').map(Number);
+  assert.ok(major > 4 || (major === 4 && minor >= 2), v);
+  assert.equal(version('lib/pdf.worker.min.mjs'), v);
+});
 test('Manifest ist gültig und alle Icons existieren', () => {
   const m = JSON.parse(fs.readFileSync(here('manifest.json'), 'utf8'));
   assert.equal(m.display, 'standalone');
@@ -30,7 +41,7 @@ function swEnv(extra = {}) {
   const cache = { addAll: async a => log.added.push(...a), put: async (r, res) => log.puts.push([r.url, res]) };
   const env = { URL, Promise, location: { origin: 'http://localhost' },
     self: { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() { log.skip++; }, clients: { claim() { log.claim++; } } },
-    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v2'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
+    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v3'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
     fetch: async () => ({ clone: () => 'kopie' }), ...extra };
   vm.runInNewContext(sw, env);
   return { L, log };

@@ -3,6 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#0f172a" />
   <title>Local File Converter</title>
   <link rel="manifest" href="./manifest.json" />
@@ -10,7 +11,7 @@
   <link rel="apple-touch-icon" href="./icon-192.png" />
   <script src="./lib/pdf-lib.min.js"></script>
   <script src="./lib/fontkit.umd.min.js"></script>
-  <script src="./lib/pdf.min.js"></script>
+  <script type="module" src="./lib/pdf.min.mjs"></script>
   <script src="./lib/mammoth.browser.min.js"></script>
   <script src="./lib/jszip.min.js"></script>
   <script src="./lib/marked.min.js"></script>
@@ -266,11 +267,6 @@
   </div>
 
   <script>
-    if (window.pdfjsLib) {
-      pdfjsLib.GlobalWorkerOptions.workerSrc =
-        "./lib/pdf.worker.min.js";
-    }
-
     const TARGET_MAP = {
       png:  ["jpg","webp","pdf","docx","ico","bmp","svg","zip"],
       jpg:  ["png","webp","pdf","docx","ico","bmp","svg","zip"],
@@ -623,8 +619,14 @@
       return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
     }
 
+    async function openPdf(file) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = "./lib/pdf.worker.min.mjs";
+      // Kein eval: Eine präparierte PDF darf keinen Code ausführen
+      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+    }
+
     async function pdfToText(file) {
-      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      const pdf = await openPdf(file);
       let text = "";
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
@@ -714,7 +716,17 @@ ${pageText}
       catch { t = new TextDecoder("windows-1252").decode(buf); }
       return t.replace(/^\uFEFF/, "");
     };
-    const wrapHtml = body => `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokument</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}pre{background:#f4f4f4;padding:8px;overflow:auto;white-space:pre-wrap}img{max-width:100%}</style></head><body>${body}</body></html>`;
+    const wrapHtml = body => `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; frame-src 'none'; base-uri 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Dokument</title><style>body{font-family:system-ui,sans-serif;max-width:800px;margin:2rem auto;padding:0 1rem;line-height:1.5}table{border-collapse:collapse}td,th{border:1px solid #999;padding:4px 8px}pre{background:#f4f4f4;padding:8px;overflow:auto;white-space:pre-wrap}img{max-width:100%}</style></head><body>${body}</body></html>`;
+    // Entfernt alles, was beim Öffnen der erzeugten HTML-Datei Code ausführen könnte
+    const cleanHtml = h => {
+      const d = new DOMParser().parseFromString(h, "text/html");
+      d.querySelectorAll("script,iframe,frame,object,embed,base,meta,link,animate,set").forEach(e => e.remove());
+      d.querySelectorAll("*").forEach(e => [...e.attributes].forEach(a => {
+        const url = a.value.replace(/[\u0000-\u0020]/g, "").toLowerCase();
+        if (/^on/i.test(a.name) || /^(javascript|vbscript|data:text\/html)/.test(url)) e.removeAttribute(a.name);
+      }));
+      return d.body.innerHTML;
+    };
     const htmlToText = h => {
       const d = new DOMParser().parseFromString(h, "text/html");
       d.querySelectorAll("script,style").forEach(e => e.remove());
@@ -737,7 +749,12 @@ ${pageText}
       if (f || r.length) { r.push(f); rows.push(r); }
       return rows.filter(x => x.some(v => v !== ""));
     }
-    const toCsv = rows => rows.map(r => r.map(v => /[";\n,]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(";")).join("\r\n");
+    // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
+    const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
+    const toCsv = rows => rows.map(r => r.map(v => {
+      const s = csvSafe(String(v));
+      return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+    }).join(";")).join("\r\n");
 
     async function buildOutputBlob(target) {
       const src = detectedFormat;
@@ -770,7 +787,7 @@ ${pageText}
 
       if (src === "pdf") {
         if (target === "png" || target === "jpg") {
-          const pdf = await pdfjsLib.getDocument({ data: await currentFile.arrayBuffer() }).promise;
+          const pdf = await openPdf(currentFile);
           const zip = new JSZip(), base = currentFile.name.replace(/\.[^.]+$/, "");
           const mime = target === "png" ? "image/png" : "image/jpeg";
           for (let i = 1; i <= pdf.numPages; i++) {
@@ -797,7 +814,7 @@ ${pageText}
         if (target === "html" || target === "md") {
           const h = (await mammoth.convertToHtml({ arrayBuffer: ab })).value;
           return target === "html"
-            ? new Blob([wrapHtml(h)], { type: "text/html;charset=utf-8" })
+            ? new Blob([wrapHtml(cleanHtml(h))], { type: "text/html;charset=utf-8" })
             : new Blob([htmlToMd(h)], { type: "text/markdown;charset=utf-8" });
         }
         return new Blob([(await mammoth.extractRawText({ arrayBuffer: ab })).value], { type: "text/plain;charset=utf-8" });
@@ -828,7 +845,7 @@ ${pageText}
           html = "<pre>" + escapeHtml(text) + "</pre>";
         } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
         if (text === undefined) text = htmlToText(html);
-        if (target === "html") return T(wrapHtml(html), "text/html");
+        if (target === "html") return T(wrapHtml(src === "md" ? cleanHtml(html) : html), "text/html");
         if (target === "md") return T(src === "html" ? htmlToMd(html) : text, "text/markdown");
         if (target === "docx") return await textToDocxBlob(text);
         if (target === "pdf") return await textToPdfBlob(text);
@@ -861,12 +878,18 @@ ${pageText}
 
     // Android-App (Capacitor): Datei in den Cache schreiben und über das Android-Teilen-Menü speichern/senden
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    // Zwischendateien liegen in einem eigenen Cache-Ordner, der vor jeder Ausgabe geleert wird
+    const EXPORT_DIR = "export";
+    const clearExports = () => window.Capacitor.Plugins.Filesystem
+      .rmdir({ path: EXPORT_DIR, directory: "CACHE", recursive: true }).catch(() => {}); // Ordner fehlt noch
     async function writeToCache(blob, filename) {
+      await clearExports();
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: filename, data: btoa(bin), directory: "CACHE" })).uri;
+      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: `${EXPORT_DIR}/${filename}`, data: btoa(bin), directory: "CACHE", recursive: true })).uri;
     }
+    // Nach dem Teilen nicht sofort löschen: Die Ziel-App liest die Datei vielleicht noch
     async function nativeShare(blob, filename) {
       const url = await writeToCache(blob, filename);
       try {
@@ -876,10 +899,14 @@ ${pageText}
       }
     }
     async function nativeSaveAs(blob, filename) {
-      const source = await writeToCache(blob, filename);
-      const mimeType = (blob.type || "application/octet-stream").split(";")[0];
-      const { saved } = await window.Capacitor.Plugins.SaveAs.save({ source, filename, mimeType });
-      statusEl.textContent = saved ? `Gespeichert: ${filename}` : "Speichern abgebrochen.";
+      try {
+        const source = await writeToCache(blob, filename);
+        const mimeType = (blob.type || "application/octet-stream").split(";")[0];
+        const { saved } = await window.Capacitor.Plugins.SaveAs.save({ source, filename, mimeType });
+        statusEl.textContent = saved ? `Gespeichert: ${filename}` : "Speichern abgebrochen.";
+      } finally {
+        await clearExports();
+      }
     }
 
     // Zeigt nur die Speicherwege, die auf diesem Gerät funktionieren.
@@ -893,6 +920,7 @@ ${pageText}
       show(resultSaveAsBtn, isNative() || hasPicker());
     }
     updateSaveButtons();
+    if (isNative()) clearExports();
 
     function triggerDownload(blob, filename) {
       updateResultUI(blob, filename);

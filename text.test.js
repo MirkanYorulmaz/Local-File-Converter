@@ -21,6 +21,26 @@ test('MD → HTML rendert Markdown (volles Dokument mit UTF-8)', async () => {
   assert.match(r, /<strong>fett<\/strong>/);
   assert.match(r, /<meta charset="utf-8">/);
 });
+test('MD → HTML entfernt Skripte, behält Formatierung, Links und Bilder', async () => {
+  const r = await text(await conv('md', 'html', ['# Titel', '**fett** [gut](https://example.com) [böse](javascript:alert(1))',
+    '<script>alert(1)</script>', '<img src="bild.png" onerror="alert(1)">', '<a href=" java&#10;script:alert(1)">x</a>',
+    '<iframe srcdoc="<script>alert(1)</script>"></iframe>', '<svg><a xlink:href="javascript:alert(1)"><text>y</text></a></svg>'].join('\n\n')));
+  assert.doesNotMatch(r, /<script|<iframe|onerror|javascript:|alert/i);
+  assert.match(r, /<strong>fett<\/strong>/);
+  assert.match(r, /<a href="https:\/\/example\.com">gut<\/a>/);
+  assert.match(r, /<img src="bild\.png">/);
+  assert.match(r, /Content-Security-Policy" content="script-src 'none'/);
+});
+test('DOCX → HTML entfernt javascript:-Links', async () => {
+  const zip = await JSZip.loadAsync(await h.bytes(await h.win.textToDocxBlob('Link')));
+  const ns = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  zip.file('word/document.xml', (await zip.file('word/document.xml').async('string'))
+    .replace('<w:document', '<w:document ' + ns).replace('<w:r>', '<w:hyperlink r:id="r1"><w:r>').replace('</w:r>', '</w:r></w:hyperlink>'));
+  zip.file('word/_rels/document.xml.rels', '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="javascript:alert(1)" TargetMode="External"/></Relationships>');
+  const r = await text(await conv('docx', 'html', await zip.generateAsync({ type: 'nodebuffer' })));
+  assert.match(r, /<a>Link<\/a>/);
+  assert.doesNotMatch(r, /javascript:/);
+});
 test('MD → TXT entfernt Markdown-Zeichen', async () => {
   const r = await text(await conv('md', 'txt'));
   assert.match(r, /Titel/);
@@ -71,6 +91,15 @@ test('JSON → CSV (Union der Schlüssel, verschachtelt, null)', async () => {
   const r = await text(await conv('json', 'csv', '[{"a":1,"b":{"x":2}},{"a":3,"c":"t;x"},{"a":null}]'));
   assert.equal(r, 'a;b;c\r\n1;"{""x"":2}";\r\n3;;"t;x"\r\n;;');
   assert.equal(await text(await conv('json', 'csv', '{"a":1}')), 'a\r\n1');
+});
+test('JSON → CSV entschärft Formeln, lässt Zahlen aber unverändert', async () => {
+  const csv = async v => (await text(await conv('json', 'csv', JSON.stringify([{ a: v }])))).slice(3);
+  for (const f of ['=1+1', '+A1', '-A1', '@SUM(A1)', '\t=1']) assert.equal(await csv(f), "'" + f);
+  assert.equal(await csv('=A1&"x"'), `"'=A1&""x"""`);
+  assert.equal(await csv('x\r=1'), '"x\r=1"');
+  for (const n of [-5, -1.5, -1e-7, '+49', 'a=b']) assert.equal(await csv(n), String(n));
+  assert.equal(await csv('-3,5'), '"-3,5"');
+  assert.equal(await text(await conv('json', 'csv', '{"=x":1}')), "'=x\r\n1");
 });
 test('JSON → TXT / HTML (formatiert); ungültiges JSON wirft', async () => {
   assert.equal(await text(await conv('json', 'txt', '{"a":1}')), '{\n  "a": 1\n}');
