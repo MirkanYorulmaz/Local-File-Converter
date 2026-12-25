@@ -255,7 +255,7 @@
           <div class="title" id="resultTitle">Datei bereit</div>
           <a id="directDownloadLink" class="btn-link" href="#" download>Datei öffnen / speichern</a>
           <button id="resultSaveAsBtn" class="secondary" type="button">Speicherort wählen...</button>
-          <button id="shareBtn" class="secondary" type="button" style="display:none;">Teilen / In Ordner sichern</button>
+          <button id="shareBtn" class="secondary" type="button" style="display:none;">Teilen</button>
         </div>
 
         <div class="hint">
@@ -852,24 +852,43 @@ ${pageText}
       } else {
         shareBtn.style.display = "none";
       }
+      updateSaveButtons();
     }
 
     // Android-App (Capacitor): Datei in den Cache schreiben und über das Android-Teilen-Menü speichern/senden
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
-    async function nativeSave(blob, filename) {
-      if (!isNative()) return false;
-      const P = window.Capacitor.Plugins;
+    async function writeToCache(blob, filename) {
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      const r = await P.Filesystem.writeFile({ path: filename, data: btoa(bin), directory: "CACHE" });
+      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: filename, data: btoa(bin), directory: "CACHE" })).uri;
+    }
+    async function nativeShare(blob, filename) {
+      const url = await writeToCache(blob, filename);
       try {
-        await P.Share.share({ title: filename, url: r.uri, dialogTitle: "Datei speichern oder teilen" });
+        await window.Capacitor.Plugins.Share.share({ title: filename, url, dialogTitle: "Datei teilen" });
       } catch (e) {
         if (!/cancel/i.test((e && e.message) || "")) throw e;
       }
-      return true;
     }
+    async function nativeSaveAs(blob, filename) {
+      const source = await writeToCache(blob, filename);
+      const mimeType = (blob.type || "application/octet-stream").split(";")[0];
+      const { saved } = await window.Capacitor.Plugins.SaveAs.save({ source, filename, mimeType });
+      statusEl.textContent = saved ? `Gespeichert: ${filename}` : "Speichern abgebrochen.";
+    }
+
+    // Zeigt nur die Speicherwege, die auf diesem Gerät funktionieren.
+    // Die Android-WebView kennt showSaveFilePicker, bricht aber immer sofort ab.
+    const hasPicker = () => !isNative() && typeof window.showSaveFilePicker === "function";
+    function updateSaveButtons() {
+      const show = (el, on) => { el.style.display = on ? "block" : "none"; };
+      convertBtn.textContent = isNative() ? "Konvertieren" : "Konvertieren & Downloaden";
+      show(saveAsBtn, hasPicker());
+      show(directDownloadLink, !isNative());
+      show(resultSaveAsBtn, isNative() || hasPicker());
+    }
+    updateSaveButtons();
 
     function triggerDownload(blob, filename) {
       updateResultUI(blob, filename);
@@ -883,7 +902,7 @@ ${pageText}
     }
 
     async function saveWithFolderPicker(blob, filename, ext) {
-      if (typeof window.showSaveFilePicker === "function") {
+      if (hasPicker()) {
         try {
           const mime = MIME_TYPES[ext] || blob.type || "application/octet-stream";
           const handle = await window.showSaveFilePicker({
@@ -906,7 +925,6 @@ ${pageText}
           console.warn("showSaveFilePicker nicht verfügbar/blockiert, nutze Standard-Download:", err);
         }
       }
-      if (await nativeSave(blob, filename)) return true;
       triggerDownload(blob, filename);
       statusEl.textContent = "Ordner-Auswahl in dieser Browser-Umgebung blockiert – Standard-Download gestartet.";
       return false;
@@ -920,7 +938,7 @@ ${pageText}
       forceExt = null;
       let handle = null;
       // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
-      if (useFolderPicker && window.showSaveFilePicker && !(src === "pdf" && (target === "png" || target === "jpg"))) {
+      if (useFolderPicker && hasPicker() && !(src === "pdf" && (target === "png" || target === "jpg"))) {
         try {
           handle = await window.showSaveFilePicker({ suggestedName: outName,
             types: [{ description: target.toUpperCase() + "-Datei", accept: { [MIME_TYPES[target]]: ["." + target] } }] });
@@ -937,8 +955,8 @@ ${pageText}
         if (handle) {
           const w = await handle.createWritable(); await w.write(outBlob); await w.close();
           statusEl.textContent = `Gespeichert: ${handle.name}`;
-        } else if (await nativeSave(outBlob, outName)) {
-          statusEl.textContent = `Fertig: ${outName} – im Menü speichern oder senden.`;
+        } else if (isNative()) {
+          statusEl.textContent = `Fertig: ${outName}`;
         } else {
           triggerDownload(outBlob, outName);
           statusEl.textContent = useFolderPicker ? "Ordnerwahl hier nicht verfügbar – Download gestartet (oder „Teilen“ nutzen)." : `Konvertiert: ${outName}`;
@@ -955,14 +973,23 @@ ${pageText}
 
     resultSaveAsBtn.addEventListener("click", async () => {
       if (!lastOutputBlob || !lastOutputName) return;
+      if (isNative()) {
+        try { await nativeSaveAs(lastOutputBlob, lastOutputName); }
+        catch (err) { statusEl.textContent = `Fehler: ${err.message || err}`; }
+        return;
+      }
       const ext = lastOutputName.split(".").pop().toLowerCase();
       await saveWithFolderPicker(lastOutputBlob, lastOutputName, ext);
     });
 
     shareBtn.addEventListener("click", async () => {
       if (!lastOutputBlob || !lastOutputName) return;
+      if (isNative()) {
+        try { await nativeShare(lastOutputBlob, lastOutputName); }
+        catch (err) { statusEl.textContent = `Fehler: ${err.message || err}`; }
+        return;
+      }
       try {
-        if (isNative()) { await nativeSave(lastOutputBlob, lastOutputName); return; }
         const file = new File([lastOutputBlob], lastOutputName, { type: lastOutputBlob.type });
         await navigator.share({ files: [file], title: lastOutputName });
       } catch (_) {}
