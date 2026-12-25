@@ -873,12 +873,18 @@ ${pageText}
 
     // Android-App (Capacitor): Datei in den Cache schreiben und über das Android-Teilen-Menü speichern/senden
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+    // Zwischendateien liegen in einem eigenen Cache-Ordner, der vor jeder Ausgabe geleert wird
+    const EXPORT_DIR = "export";
+    const clearExports = () => window.Capacitor.Plugins.Filesystem
+      .rmdir({ path: EXPORT_DIR, directory: "CACHE", recursive: true }).catch(() => {}); // Ordner fehlt noch
     async function writeToCache(blob, filename) {
+      await clearExports();
       const bytes = new Uint8Array(await blob.arrayBuffer());
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: filename, data: btoa(bin), directory: "CACHE" })).uri;
+      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: `${EXPORT_DIR}/${filename}`, data: btoa(bin), directory: "CACHE", recursive: true })).uri;
     }
+    // Nach dem Teilen nicht sofort löschen: Die Ziel-App liest die Datei vielleicht noch
     async function nativeShare(blob, filename) {
       const url = await writeToCache(blob, filename);
       try {
@@ -888,10 +894,14 @@ ${pageText}
       }
     }
     async function nativeSaveAs(blob, filename) {
-      const source = await writeToCache(blob, filename);
-      const mimeType = (blob.type || "application/octet-stream").split(";")[0];
-      const { saved } = await window.Capacitor.Plugins.SaveAs.save({ source, filename, mimeType });
-      statusEl.textContent = saved ? `Gespeichert: ${filename}` : "Speichern abgebrochen.";
+      try {
+        const source = await writeToCache(blob, filename);
+        const mimeType = (blob.type || "application/octet-stream").split(";")[0];
+        const { saved } = await window.Capacitor.Plugins.SaveAs.save({ source, filename, mimeType });
+        statusEl.textContent = saved ? `Gespeichert: ${filename}` : "Speichern abgebrochen.";
+      } finally {
+        await clearExports();
+      }
     }
 
     // Zeigt nur die Speicherwege, die auf diesem Gerät funktionieren.
@@ -905,6 +915,7 @@ ${pageText}
       show(resultSaveAsBtn, isNative() || hasPicker());
     }
     updateSaveButtons();
+    if (isNative()) clearExports();
 
     function triggerDownload(blob, filename) {
       updateResultUI(blob, filename);
