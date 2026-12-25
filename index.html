@@ -211,7 +211,7 @@
   <div class="container">
     <header>
       <h1>Local File Converter</h1>
-      <span class="badge">100 % lokal im Browser</span>
+      <span class="badge">100 % lokal auf deinem Gerät</span>
     </header>
 
     <div class="grid">
@@ -259,7 +259,7 @@
         </div>
 
         <div class="hint">
-          Hinweis: Alle Konvertierungen laufen lokal ohne Server-Upload. Der Dialog „Speicherort wählen“ öffnet auf unterstützten Browsern (Chrome/Edge am Desktop; auf Android wird stattdessen heruntergeladen bzw. „Teilen“ genutzt) den System-Dateimanager zur Ordnerauswahl.
+          Deine Dateien bleiben auf deinem Gerät. Es wird nichts hochgeladen.
         </div>
       </div>
     </div>
@@ -759,8 +759,8 @@ ${pageText}
 
         const mime = target === "jpg" ? "image/jpeg" : `image/${target}`;
         const out = await new Promise(res => canvas.toBlob(res, mime, quality));
-        if (!out) throw new Error("Bild zu groß für diesen Browser.");
-        if (out.type !== mime) throw new Error(target.toUpperCase() + " wird von diesem Browser nicht unterstützt.");
+        if (!out) throw new Error("Bild zu groß für dieses Gerät.");
+        if (out.type !== mime) throw new Error(target.toUpperCase() + " wird von diesem Gerät nicht unterstützt.");
         return out;
       }
 
@@ -929,7 +929,7 @@ ${pageText}
         }
       }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
-      statusEl.textContent = "Konvertiere lokal im Browser...";
+      statusEl.textContent = "Wird konvertiert...";
       try {
         const outBlob = await buildOutputBlob(target);
         if (forceExt) outName = `${baseName}.${forceExt}`;
