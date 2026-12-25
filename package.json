@@ -13,20 +13,15 @@
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-instrument": "^6.0.3",
     "jsdom": "^29.1.1",
-    "@capacitor/cli": "^7.6.11"
+    "@capacitor/cli": "^8.7.2"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
-    "@capacitor/android": "^7.6.11",
-    "@capacitor/core": "^7.6.11",
-    "@capacitor/filesystem": "^7.1.9",
-    "@capacitor/share": "^7.0.4"
-  },
-  "overrides": {
-    "@capacitor/cli": {
-      "tar": "8.1.10"
-    }
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2",
+    "@capacitor/filesystem": "^8.1.7",
+    "@capacitor/share": "^8.0.4"
   }
 }

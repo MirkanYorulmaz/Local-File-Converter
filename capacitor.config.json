@@ -1,8 +1,5 @@
 {
   "appId": "app.localfileconverter",
   "appName": "Local File Converter",
-  "webDir": "www",
-  "android": {
-    "adjustMarginsForEdgeToEdge": "auto"
-  }
+  "webDir": "www"
 }
