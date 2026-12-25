@@ -6,6 +6,8 @@ on:
 jobs:
   apk:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -50,3 +52,15 @@ jobs:
         with:
           name: Local-File-Converter-APK
           path: android/app/build/outputs/apk/release/app-release.apk
+      - name: Release mit APK erstellen
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+        run: |
+          if [ "$HAS_KEY" != true ]; then
+            echo "::warning::Kein Release, weil der Signaturschlüssel fehlt."
+            exit 0
+          fi
+          cp android/app/build/outputs/apk/release/app-release.apk Local-File-Converter.apk
+          gh release create "v1.0.${{ github.run_number }}" Local-File-Converter.apk --target "$GITHUB_SHA" --title "Version 1.0.${{ github.run_number }}" --generate-notes
