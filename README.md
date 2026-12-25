@@ -15,7 +15,7 @@ Die fertige APK liegt unter [Releases](https://github.com/MirkanYorulmaz/Local-F
 - **Speichern und Teilen:** In der WebView fehlen `showSaveFilePicker` und Blob-Downloads. „Speicherort wählen“ öffnet deshalb über `android-src/SaveAsPlugin.java` den Android-Dialog, Teilen läuft über `@capacitor/share`. Beide nutzen `@capacitor/filesystem` für die Zwischendatei.
 - **Eigener Android-Code:** Änderungen gehören nach `android-src/`. Der Ordner `android/` wird bei jedem Bau neu erzeugt, `install.js` kopiert den Code nach `cap sync` hinein.
 
-Lokal vorbereiten (zum Bauen sind Java 17 und das Android SDK nötig):
+Lokal vorbereiten (zum Bauen sind Java 21 und das Android SDK nötig):
 ```
 npm ci
 npm run www
