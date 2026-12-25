@@ -23,7 +23,7 @@ test('PNG → WEBP / PNG: transparent (kein Hintergrund)', async () => {
 });
 test('Fehler: Browser kann Format nicht kodieren / Bild zu groß', async () => {
   h.st.canvasMode = 'wrongType';
-  await assert.rejects(conv('png', 'webp'), /WEBP wird von diesem Browser nicht unterstützt/);
+  await assert.rejects(conv('png', 'webp'), /WEBP wird von diesem Gerät nicht unterstützt/);
   h.st.canvasMode = 'null';
   await assert.rejects(conv('png', 'jpg'), /zu groß/);
 });

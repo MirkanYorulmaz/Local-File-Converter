@@ -2,7 +2,7 @@
   "id": "./index.html",
   "name": "Local File Converter",
   "short_name": "FileConverter",
-  "description": "100 % lokaler Browser-Dateikonverter für Bilder, PDF, Word (DOCX), Text, CSV/JSON und ZIP.",
+  "description": "100 % lokaler Dateikonverter für Bilder, PDF, Word (DOCX), Text, CSV/JSON und ZIP.",
   "lang": "de",
   "start_url": "./index.html",
   "scope": "./",
