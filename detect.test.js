@@ -47,7 +47,7 @@ test('Auswahl: Infoanzeige, Vorschau, Zielformate', async () => {
   const f = await h.pick(await h.sample('png'));
   assert.match(h.el('fileInfo').textContent, /bild\.png/);
   assert.match(h.el('fileInfo').textContent, /PNG/);
-  assert.match(h.el('fileInfo').textContent, /KB/);
+  assert.match(h.el('fileInfo').textContent, /32 Byte/);
   const img = h.el('previewBox').querySelector('img');
   assert.ok(img);
   img.onload();
@@ -64,7 +64,7 @@ test('Auswahl: Dateinamen werden maskiert (XSS)', async () => {
 });
 test('Auswahl: große Datei zeigt MB, Textdatei keine Vorschau', async () => {
   await h.pick(h.file(Buffer.alloc(2 * 1024 * 1024), 'gross.txt'));
-  assert.match(h.el('fileInfo').textContent, /2\.00 MB/);
+  assert.match(h.el('fileInfo').textContent, /2,00 MB/);
   assert.equal(h.el('previewBox').querySelector('img'), null);
 });
 test('Auswahl: unbekanntes Format sperrt die Buttons', async () => {

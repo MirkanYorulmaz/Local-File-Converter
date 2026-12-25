@@ -44,3 +44,9 @@ test('readText: UTF-8, Windows-1252-Fallback, BOM', async () => {
   assert.equal(await rt(h.file(Buffer.from([0x47, 0xfc, 0x72]), 'a.txt')), 'Gür');
   assert.equal(await rt(h.file(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), Buffer.from('ab')]), 'a.txt')), 'ab');
 });
+test('Dateigröße in Byte, KB und MB', () => {
+  assert.equal(h.win.formatSize(0), '0 Byte');
+  assert.equal(h.win.formatSize(42), '42 Byte');
+  assert.equal(h.win.formatSize(1536), '1,5 KB');
+  assert.equal(h.win.formatSize(2.5 * 1024 * 1024), '2,50 MB');
+});
