@@ -7,14 +7,18 @@ jobs:
   apk:
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: read
+    env:
+      npm_config_ignore_scripts: true # keine Installationsskripte aus Paketen ausführen
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 20
           cache: npm
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4.9.1
         with:
           distribution: temurin
           java-version: 17
@@ -24,45 +28,66 @@ jobs:
       - run: node make-www.js
       - run: npx cap add android
       - name: App-Icons erzeugen
-        run: npx --yes @capacitor/assets@3.0.5 generate --android --assetPath . --iconBackgroundColor '#0f172a' --iconBackgroundColorDark '#0f172a'
+        run: |
+          npm ci --prefix tools/icons
+          tools/icons/node_modules/.bin/capacitor-assets generate --android --assetPath . --iconBackgroundColor '#0f172a' --iconBackgroundColorDark '#0f172a'
       - run: npx cap sync android
       - name: Version setzen
         run: |
           sed -i -E 's/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName "1\.0"/versionName "1.0.${{ github.run_number }}"/' android/app/build.gradle
           grep -q 'versionCode ${{ github.run_number }}$' android/app/build.gradle
-      - name: Signierte APK bauen
+      - name: APK ohne Signatur bauen
         working-directory: android
+        run: ./gradlew assembleRelease --no-daemon
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: apk-ohne-signatur
+          path: android/app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  # Eigener Job, damit kein npm- oder Gradle-Paket an Signaturschlüssel und Schreibrecht kommt.
+  release:
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: apk-ohne-signatur
+      - name: APK signieren
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          # Der echte Schlüssel wird nur auf main verwendet
+          KEYSTORE_BASE64: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_BASE64 || '' }}
+          KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && secrets.ANDROID_KEYSTORE_PASSWORD || '' }}
         run: |
           store="$RUNNER_TEMP/release.p12"
           if [ -n "$KEYSTORE_BASE64" ]; then
             printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$store"
           else
-            echo "::warning::Kein Signaturschlüssel hinterlegt, die APK ist nur zum Testen und nicht als Update installierbar."
-            KEYSTORE_PASSWORD=nur-zum-testen
+            echo "::warning::Ohne Signaturschlüssel oder außerhalb von main ist die APK nur zum Testen und nicht als Update installierbar."
+            export KEYSTORE_PASSWORD=nur-zum-testen
             keytool -genkeypair -storetype PKCS12 -keystore "$store" -storepass "$KEYSTORE_PASSWORD" -alias release -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
           fi
-          ./gradlew assembleRelease --no-daemon \
-            -Pandroid.injected.signing.store.file="$store" \
-            -Pandroid.injected.signing.store.type=pkcs12 \
-            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
-            -Pandroid.injected.signing.key.alias=release \
-            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
-      - uses: actions/upload-artifact@v4
+          tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$tools/zipalign" -p -f 4 app-release-unsigned.apk aligned.apk
+          "$tools/apksigner" sign --ks "$store" --ks-type pkcs12 --ks-key-alias release --ks-pass env:KEYSTORE_PASSWORD --out app-release.apk aligned.apk
+          "$tools/apksigner" verify --verbose app-release.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Local-File-Converter-APK
-          path: android/app/build/outputs/apk/release/app-release.apk
+          path: app-release.apk
       - name: Release mit APK erstellen
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           HAS_KEY: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
         run: |
           if [ "$HAS_KEY" != true ]; then
             echo "::warning::Kein Release, weil der Signaturschlüssel fehlt."
             exit 0
           fi
-          cp android/app/build/outputs/apk/release/app-release.apk Local-File-Converter.apk
+          cp app-release.apk Local-File-Converter.apk
           gh release create "v1.0.${{ github.run_number }}" Local-File-Converter.apk --target "$GITHUB_SHA" --title "Version 1.0.${{ github.run_number }}" --generate-notes

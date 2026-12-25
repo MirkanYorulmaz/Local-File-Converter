@@ -1,0 +1,8 @@
+{
+  "name": "icons",
+  "private": true,
+  "description": "Erzeugt beim APK-Bau die Android-Icons, getrennt von der App",
+  "devDependencies": {
+    "@capacitor/assets": "4.0.0"
+  }
+}
