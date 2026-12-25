@@ -43,7 +43,7 @@ function swEnv(extra = {}) {
   const cache = { addAll: async a => log.added.push(...a), put: async (r, res) => log.puts.push([r.url, res]) };
   const env = { URL, Promise, location: { origin: 'http://localhost' },
     self: { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() { log.skip++; }, clients: { claim() { log.claim++; } } },
-    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v3'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
+    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v4'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
     fetch: async () => ({ clone: () => 'kopie' }), ...extra };
   vm.runInNewContext(sw, env);
   return { L, log };

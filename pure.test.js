@@ -29,6 +29,16 @@ test('toCsv: Quoting von Trennzeichen und Anführungszeichen', () => {
 test('htmlToText entfernt Skripte und trennt Blöcke', () => {
   assert.equal(h.get('htmlToText')('<h1>T</h1><p>a</p><script>x()</script><p>b</p>'), 'T\na\nb');
 });
+test('htmlToText verliert keinen Text aus unbekannten oder verbotenen Tags', () => {
+  assert.equal(h.get('htmlToText')('<my-tag>eigen</my-tag><noscript>ohne</noscript><style>p{}</style><p>1 &lt;b&gt; 2</p>'), 'eigenohne1 <b> 2');
+});
+test('cleanHtml entfernt Code, behält Sprungmarken und Links zu anderen Programmen', () => {
+  const clean = h.get('cleanHtml');
+  const ok = '<h2 id="links">L</h2><a href="#links" target="_blank">a</a><a href="obsidian://x">b</a>';
+  assert.equal(clean(ok), ok);
+  assert.equal(clean('<img src="x" onerror="alert(1)"><a href="java&#10;script:alert(1)">c</a><math><mtext><script>alert(1)</script></mtext></math>'),
+    '<img src="x"><a>c</a><math><mtext></mtext></math>');
+});
 test('htmlToMd maskiert Backslashes in Linkziel und Linktitel', () => {
   const md = h.get('htmlToMd')('<p><a href="a\\" title="C:\\">x</a></p>');
   assert.equal(md, '[x](a\\\\ "C:\\\\")');
