@@ -6,7 +6,8 @@
   "scripts": {
     "test": "node --test",
     "cov": "node report.js --run",
-    "www": "node make-www.js"
+    "www": "node make-www.js",
+    "capacitor:sync:after": "node android-src/install.js"
   },
   "devDependencies": {
     "istanbul-lib-coverage": "^3.2.2",
