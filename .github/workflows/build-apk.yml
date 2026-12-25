@@ -22,10 +22,31 @@ jobs:
       - run: node make-www.js
       - run: npx cap add android
       - run: npx cap sync android
-      - name: Debug-APK bauen
-        run: ./gradlew assembleDebug --no-daemon
+      - name: Version setzen
+        run: |
+          sed -i -E 's/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName "1\.0"/versionName "1.0.${{ github.run_number }}"/' android/app/build.gradle
+          grep -q 'versionCode ${{ github.run_number }}$' android/app/build.gradle
+      - name: Signierte APK bauen
         working-directory: android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          store="$RUNNER_TEMP/release.p12"
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 -d > "$store"
+          else
+            echo "::warning::Kein Signaturschlüssel hinterlegt, die APK ist nur zum Testen und nicht als Update installierbar."
+            KEYSTORE_PASSWORD=nur-zum-testen
+            keytool -genkeypair -storetype PKCS12 -keystore "$store" -storepass "$KEYSTORE_PASSWORD" -alias release -keyalg RSA -keysize 2048 -validity 30 -dname "CN=Test"
+          fi
+          ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$store" \
+            -Pandroid.injected.signing.store.type=pkcs12 \
+            -Pandroid.injected.signing.store.password="$KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias=release \
+            -Pandroid.injected.signing.key.password="$KEYSTORE_PASSWORD"
       - uses: actions/upload-artifact@v4
         with:
           name: Local-File-Converter-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: android/app/build/outputs/apk/release/app-release.apk
