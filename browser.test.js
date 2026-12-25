@@ -1,0 +1,211 @@
+'use strict';
+// Echter Chrome statt jsdom: prüft, was harness.js nur nachbildet
+// (Canvas, Bild-Dekodierung, pdf.js mit Worker, CSP, Service Worker, Downloads).
+const { test, before, after, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const http = require('http');
+const path = require('path');
+const { chromium } = require('playwright-core');
+const JSZip = require('./lib/jszip.min.js');
+
+const executablePath = [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
+  .find(p => p && fs.existsSync(p));
+// Lokal ohne Chrome überspringen. In der CI schlägt der Start fehl, damit die Tests nicht unbemerkt ausfallen.
+const opts = { skip: !executablePath && !process.env.CI && 'Chrome nicht gefunden (CHROME_PATH setzen)', timeout: 60000 };
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
+let server, foreign, foreignHits = 0, base, browser, context, page, problems, requests;
+
+before(async () => {
+  if (opts.skip) return;
+  server = http.createServer((req, res) => {
+    const name = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    const file = path.join(__dirname, name === '/' ? 'index.html' : name);
+    if (!file.startsWith(__dirname + path.sep) || !fs.existsSync(file)) return res.writeHead(404).end();
+    res.writeHead(200, { 'Content-Type': TYPES[path.extname(file)] || 'application/octet-stream' });
+    res.end(fs.readFileSync(file));
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  base = `http://127.0.0.1:${server.address().port}/`;
+  foreign = http.createServer((req, res) => { foreignHits++; res.end(); });
+  await new Promise(r => foreign.listen(0, '127.0.0.1', r));
+  browser = await chromium.launch(executablePath ? { executablePath } : { channel: 'chrome' });
+});
+after(async () => {
+  await browser?.close();
+  server?.closeAllConnections();
+  server?.close();
+  foreign?.closeAllConnections();
+  foreign?.close();
+});
+beforeEach(async () => {
+  if (opts.skip) return;
+  context = await browser.newContext({ acceptDownloads: true });
+  page = await context.newPage();
+  problems = []; requests = [];
+  page.on('pageerror', e => problems.push(e.message));
+  page.on('console', m => { if (m.type() === 'error') problems.push(m.text()); });
+  context.on('request', r => requests.push(r.url()));
+  await page.goto(base);
+  await page.waitForFunction(() => window.pdfjsLib);
+});
+afterEach(() => context?.close());
+
+// Wählt die Datei wie ein Nutzer aus und wartet, bis Format und Vorschau da sind
+async function pick(name, content) {
+  await page.setInputFiles('#fileInput', { name, mimeType: '', buffer: Buffer.from(content) });
+  await page.waitForFunction(n => document.getElementById('fileInfo').textContent.includes(n)
+    && !document.getElementById('previewBox').textContent.includes('Vorschau wird geladen'), name);
+}
+async function build(target) {
+  return Buffer.from(await page.evaluate(async t => {
+    const bytes = new Uint8Array(await (await buildOutputBlob(t)).arrayBuffer());
+    let s = '';
+    for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(s);
+  }, target), 'base64');
+}
+const convert = async (name, content, target) => { await pick(name, content); return build(target); };
+
+// Bild 40x20: linke Hälfte rot, rechte Hälfte durchsichtig
+const picture = async (type = 'image/png') => Buffer.from(await page.evaluate(t => {
+  const c = document.createElement('canvas'); c.width = 40; c.height = 20;
+  const x = c.getContext('2d'); x.fillStyle = '#f00'; x.fillRect(0, 0, 20, 20);
+  return c.toDataURL(t).split(',')[1];
+}, type), 'base64');
+// Dekodiert ein Bild mit dem Browser und liest Farbwerte an den angegebenen Punkten (Anteil von Breite/Höhe)
+const decode = (bytes, type, points = [[0.25, 0.5], [0.75, 0.5]]) => page.evaluate(async ([b64, type, points]) => {
+  const img = new Image();
+  img.src = `data:${type};base64,${b64}`;
+  await img.decode();
+  const c = document.createElement('canvas'); c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const x = c.getContext('2d'); x.drawImage(img, 0, 0);
+  return { w: c.width, h: c.height, px: points.map(([a, b]) => [...x.getImageData(Math.floor(a * c.width), Math.floor(b * c.height), 1, 1).data]) };
+}, [bytes.toString('base64'), type, points]);
+const near = (a, b, msg) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) <= 12), `${msg}: ${a} statt ${b}`);
+const RED = [255, 0, 0, 255], WHITE = [255, 255, 255, 255];
+
+test('Chrome: PNG → JPG/WEBP/BMP/ICO/SVG liefert echte Bilder mit richtigen Farben', opts, async () => {
+  await pick('bild.png', await picture());
+  for (const [t, type, right] of [['jpg', 'image/jpeg', WHITE], ['bmp', 'image/bmp', WHITE], ['webp', 'image/webp', [0, 0, 0, 0]], ['svg', 'image/svg+xml', [0, 0, 0, 0]]]) {
+    const r = await decode(await build(t), type);
+    assert.deepEqual([r.w, r.h], [40, 20], t);
+    near(r.px[0], RED, t + ' links');
+    if (right[3]) near(r.px[1], right, t + ' rechts'); else assert.equal(r.px[1][3], 0, t + ' muss durchsichtig bleiben');
+  }
+  const ico = await decode(await build('ico'), 'image/x-icon');
+  assert.deepEqual([ico.w, ico.h], [64, 64]);
+  near(ico.px[0], RED, 'ico');
+});
+
+test('Chrome: JPG, WEBP, BMP, GIF und SVG lassen sich nach PNG wandeln', opts, async () => {
+  await pick('bild.png', await picture());
+  const sources = { 'a.jpg': await build('jpg'), 'a.webp': await build('webp'), 'a.bmp': await build('bmp'),
+    'a.gif': Buffer.from('R0lGODlhAQABAIAAAP8AAP///yH5BAAAAAAALAAAAAABAAEAAAICRAEAOw==', 'base64'),
+    'a.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#f00"/></svg>' };
+  for (const [name, content] of Object.entries(sources)) {
+    const r = await decode(await convert(name, content, 'png'), 'image/png');
+    assert.equal(r.w, name === 'a.gif' ? 1 : 40, name);
+    near(r.px[0], RED, name);
+  }
+});
+
+test('Chrome: Handyfoto mit EXIF-Drehung bleibt aufrecht', opts, async () => {
+  await pick('bild.png', await picture());
+  const jpg = await build('jpg');
+  // EXIF-Block mit Orientation = 6 (um 90° gedreht aufgenommen) hinter die JPEG-Startkennung setzen
+  const exif = Buffer.from('ffe10022457869660000' + '4d4d002a00000008' + '0001' + '011200030000000100060000' + '00000000', 'hex');
+  const photo = Buffer.concat([jpg.subarray(0, 2), exif, jpg.subarray(2)]);
+  const r = await decode(await convert('foto.jpg', photo, 'png'), 'image/png', [[0.5, 0.25], [0.5, 0.75]]);
+  assert.deepEqual([r.w, r.h], [20, 40]);
+  near(r.px[0], RED, 'oben'); near(r.px[1], WHITE, 'unten');
+});
+
+test('Chrome: TXT → PDF → TXT behält Umlaute, Euro und Kyrillisch', opts, async () => {
+  const pdf = await convert('a.txt', 'Grüße 5 € Привет\nZweite Zeile', 'pdf');
+  const text = (await convert('a.pdf', pdf, 'txt')).toString('utf8');
+  assert.match(text, /^--- Seite 1 ---/);
+  assert.match(text, /Grüße 5 € Привет/);
+  assert.match(text, /Zweite Zeile/);
+});
+
+test('Chrome: PDF → PNG/JPG zeichnet die Seiten wirklich, mehrere Seiten als ZIP', opts, async () => {
+  await pick('bild.png', await picture());
+  const one = await build('pdf');
+  const r = await decode(await convert('foto.pdf', one, 'png'), 'image/png', [[0.25, 0.5], [0.75, 0.5], [0.01, 0.01]]);
+  assert.deepEqual([r.w, r.h], [1684, 1190]); // A4 quer in doppelter Auflösung
+  near(r.px[0], RED, 'Bild'); near(r.px[2], WHITE, 'Rand');
+
+  const many = await convert('lang.txt', 'Zeile\n'.repeat(60), 'pdf');
+  const zip = await JSZip.loadAsync(await convert('lang.pdf', many, 'jpg'));
+  assert.deepEqual(Object.keys(zip.files), ['lang_001.jpg', 'lang_002.jpg']);
+  for (const f of Object.values(zip.files)) assert.equal((await decode(await f.async('nodebuffer'), 'image/jpeg')).w, 1190);
+});
+
+test('Chrome: defekte Dateien melden einen Fehler, danach geht es normal weiter', opts, async () => {
+  for (const [name, content, target] of [['kaputt.pdf', '%PDF-1.4 kaputt', 'txt'], ['kaputt.jpg', Buffer.from([0xff, 0xd8, 0xff, 0]), 'png'],
+    ['kaputt.docx', Buffer.from('PK\x03\x04kaputt', 'latin1'), 'txt']]) {
+    await pick(name, content);
+    await page.selectOption('#targetFormat', target);
+    await page.click('#convertBtn');
+    await page.waitForFunction(() => /^Fehler: ./.test(document.getElementById('status').textContent));
+    assert.doesNotMatch(await page.textContent('#status'), /\[object/, name);
+    assert.equal(await page.isVisible('#resultBox'), false, name);
+    assert.equal(await page.isEnabled('#convertBtn'), true, name);
+  }
+  assert.match((await convert('ok.txt', 'geht', 'html')).toString(), /geht/);
+});
+
+test('Chrome: Bedienung von der Auswahl bis zum Download, „Zurück“ schließt die Großansicht', opts, async () => {
+  await pick('Mein Bericht.final.md', '# Titel');
+  await page.selectOption('#targetFormat', 'html');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#convertBtn')]);
+  assert.equal(download.suggestedFilename(), 'Mein Bericht.final.html');
+  assert.match(fs.readFileSync(await download.path(), 'utf8'), /<h1[^>]*>Titel<\/h1>/);
+
+  await page.click('#resultPreview button');
+  assert.equal(await page.isVisible('#previewDialog'), true);
+  await page.goBack();
+  await page.waitForSelector('#previewDialog', { state: 'hidden' });
+  assert.equal(await page.textContent('#status'), 'Konvertiert: Mein Bericht.final.html'); // App-Zustand bleibt erhalten
+  assert.deepEqual(problems, []);
+});
+
+test('Chrome: präparierte Dateien führen weder in der Vorschau noch im Ergebnis Code aus', opts, async () => {
+  // Eigener „fremder“ Server: Chrome meldet auch Aufrufe, die die CSP sperrt. Entscheidend ist, was wirklich ankommt.
+  const spy = `http://127.0.0.1:${foreign.address().port}/x.png`;
+  const evil = '# Hallo\n\n<img src=x onerror="top.hacked=1"><script>top.hacked=1</script><svg onload="top.hacked=1"></svg>'
+    + '<a href="java&#10;script:top.hacked=1">Link</a><iframe srcdoc="<script>top.hacked=1</script>"></iframe><img src="' + spy + '">';
+  await pick('boese.html', evil);
+  // „load“ kommt erst, wenn alle Bilder der Vorschau geladen oder gesperrt sind
+  const frame = await (await page.waitForSelector('#previewBox iframe')).contentFrame();
+  await frame.waitForSelector('text=Hallo');
+  await frame.waitForLoadState('load');
+  const html = (await convert('boese.md', evil, 'html')).toString();
+  assert.match(html, /Hallo/);
+  assert.equal(await page.evaluate(() => window.hacked), undefined);
+  assert.equal(foreignHits, 0);
+
+  // Ergebnis ohne die schützende CSP öffnen: Schon das Bereinigen allein muss reichen
+  const result = await context.newPage();
+  await result.route('**/*', r => r.abort());
+  await result.setContent(html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''));
+  await result.click('a');
+  assert.equal(await result.evaluate(() => window.hacked), undefined);
+});
+
+test('Chrome: startet und konvertiert komplett offline, ohne fremde Server', opts, async () => {
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await context.setOffline(true);
+  await page.reload();
+  await page.waitForFunction(() => window.pdfjsLib);
+  const pdf = await convert('a.txt', 'Offline geht', 'pdf');          // braucht pdf-lib, fontkit, Schrift
+  assert.match((await convert('a.pdf', pdf, 'txt')).toString(), /Offline geht/); // braucht pdf.js samt Worker
+  const docx = await convert('a.txt', 'Wort', 'docx');
+  assert.match((await convert('a.docx', docx, 'md')).toString(), /Wort/);        // braucht JSZip, mammoth, turndown
+  assert.deepEqual(requests.filter(u => /^https?:/.test(u) && !u.startsWith(base)), []);
+  assert.deepEqual(problems, []);
+});

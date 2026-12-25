@@ -83,7 +83,7 @@ async function load(opts = {}) {
     set src(v) {
       st.imageSrcs.push(v);
       setTimeout(() => {
-        if (st.imageFail) return this.onerror && this.onerror(new Error('bad image'));
+        if (st.imageFail) return this.onerror && this.onerror(new win.Event('error'));
         this.naturalWidth = this.width = st.image.w; this.naturalHeight = this.height = st.image.h;
         this.onload && this.onload();
       }, 0);

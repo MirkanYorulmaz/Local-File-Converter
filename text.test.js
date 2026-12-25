@@ -101,6 +101,35 @@ test('JSON → CSV entschärft Formeln, lässt Zahlen aber unverändert', async 
   assert.equal(await csv('-3,5'), '"-3,5"');
   assert.equal(await text(await conv('json', 'csv', '{"=x":1}')), "'=x\r\n1");
 });
+test('JSON → CSV verliert keine einfachen Werte, null oder fremde Schlüssel', async () => {
+  const csv = async v => text(await conv('json', 'csv', v));
+  assert.equal(await csv('[1,"x",null,true]'), 'Wert\r\n1\r\nx\r\n\r\ntrue');
+  assert.equal(await csv('[{"a":1},null,5]'), 'a;Wert\r\n1;\r\n;\r\n;5');
+  assert.equal(await csv('"abc"'), 'Wert\r\nabc');
+  assert.equal(await csv('null'), 'Wert\r\n');
+  assert.equal(await csv('[[1,2],[3,4]]'), '0;1\r\n1;2\r\n3;4');
+  assert.equal(await csv('[{"constructor":1},{"b":2}]'), 'constructor;b\r\n1;\r\n;2');
+});
+test('JSON: lange IDs und Nachkommastellen werden nicht gerundet', async () => {
+  const src = '[{"id":12345678901234567890,"preis":1.50,"tief":{"id":98765432109876543210}},12345678901234567891]';
+  assert.equal(await text(await conv('json', 'csv', src)),
+    'id;preis;tief;Wert\r\n12345678901234567890;1.50;"{""id"":98765432109876543210}";\r\n;;;12345678901234567891');
+  assert.match(await text(await conv('json', 'txt', src)), /"id": 12345678901234567890,\n\s+"preis": 1\.50/);
+});
+test('CSV → JSON behält doppelte, namenlose und überzählige Spalten', async () => {
+  const json = async v => JSON.parse(await text(await conv('csv', 'json', v)));
+  assert.deepEqual(await json('a;a;a_2;a\n1;2;3;4'), [{ a: '1', a_3: '2', a_2: '3', a_4: '4' }]);
+  assert.deepEqual(await json('a;;b\n1;2;3;4'), [{ a: '1', 'Spalte 2': '2', b: '3', 'Spalte 4': '4' }]);
+  assert.deepEqual(await json('Spalte 2;\n1;2'), [{ 'Spalte 2': '1', 'Spalte 2_2': '2' }]);
+  assert.deepEqual(await json('a;b;\n1;2;\n3'), [{ a: '1', b: '2' }, { a: '3', b: '' }]);
+  assert.deepEqual(await json(''), []);
+});
+test('CSV: Zollzeichen im Feld und Trennzeichen in Anführungszeichen verschieben nichts', async () => {
+  const json = async v => JSON.parse(await text(await conv('csv', 'json', v)));
+  assert.deepEqual(await json('Artikel;Preis\nMonitor 27";200\nKabel;5'), [{ Artikel: 'Monitor 27"', Preis: '200' }, { Artikel: 'Kabel', Preis: '5' }]);
+  assert.deepEqual(await json('"x,y,z";b\n1;2'), [{ 'x,y,z': '1', b: '2' }]);
+  assert.deepEqual(await json('a; "b;c"\n1;2'), [{ a: '1', ' b;c': '2' }]);
+});
 test('JSON → TXT / HTML (formatiert); ungültiges JSON wirft', async () => {
   assert.equal(await text(await conv('json', 'txt', '{"a":1}')), '{\n  "a": 1\n}');
   assert.match(await text(await conv('json', 'html', '{"a":1}')), /<pre>/);

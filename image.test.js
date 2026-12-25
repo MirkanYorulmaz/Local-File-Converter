@@ -30,7 +30,7 @@ test('Fehler: Browser kann Format nicht kodieren / Bild zu groß', async () => {
 test('Bild kann nicht geladen werden → Fehlermeldung in der Statuszeile', async () => {
   h.st.imageFail = true;
   await h.run(await h.sample('png'), 'jpg');
-  assert.match(h.el('status').textContent, /^Fehler: bad image/);
+  assert.match(h.el('status').textContent, /^Fehler: Bild kann nicht gelesen werden/);
 });
 test('Bild ohne Maße fällt auf 512×512 zurück', async () => {
   h.st.image = { w: 0, h: 0 };
