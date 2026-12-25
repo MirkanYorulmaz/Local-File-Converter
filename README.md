@@ -8,7 +8,20 @@ Alles läuft lokal im Browser, alle Bibliotheken liegen in `lib/` (auch offline 
 `index.html`, `manifest.json`, `sw.js`, Icons (`icon*.png`, `icon.svg`), `lib/` (pdf-lib, fontkit, pdf.js, mammoth, JSZip, marked, turndown, DejaVuSans).
 
 ## Android-APK (Capacitor)
-Alles in `www/` kopieren. Dort fehlen `showSaveFilePicker` und Blob-Downloads: Plugins `@capacitor/filesystem` und `@capacitor/share` einbinden.
+Die fertige APK liegt unter [Releases](https://github.com/MirkanYorulmaz/Local-File-Converter/releases/latest). `.github/workflows/build-apk.yml` baut sie bei jedem Push auf `main`: Tests, `www/` erzeugen, Android-Projekt anlegen, Icons erzeugen, Version setzen, signieren, Release erstellen.
+
+- **Version:** `1.0.<Nummer des Workflow-Laufs>`, wird automatisch gesetzt.
+- **Signatur:** Die GitHub-Secrets `ANDROID_KEYSTORE_BASE64` (PKCS12, Alias `release`) und `ANDROID_KEYSTORE_PASSWORD` müssen hinterlegt sein. Ohne Schlüssel entsteht nur eine Test-APK als Workflow-Artefakt, kein Release.
+- **Speichern und Teilen:** In der WebView fehlen `showSaveFilePicker` und Blob-Downloads. „Speicherort wählen“ öffnet deshalb über `android-src/SaveAsPlugin.java` den Android-Dialog, Teilen läuft über `@capacitor/share`. Beide nutzen `@capacitor/filesystem` für die Zwischendatei.
+- **Eigener Android-Code:** Änderungen gehören nach `android-src/`. Der Ordner `android/` wird bei jedem Bau neu erzeugt, `install.js` kopiert den Code nach `cap sync` hinein.
+
+Lokal vorbereiten (zum Bauen sind Java 17 und das Android SDK nötig):
+```
+npm ci
+npm run www
+npx cap add android
+npx cap sync android
+```
 
 ## Tests
 ```
