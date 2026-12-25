@@ -16,7 +16,7 @@ Die fertige APK liegt unter [Releases](https://github.com/MirkanYorulmaz/Local-F
 - **Icons:** `@capacitor/assets` liegt mit eigener Lock-Datei in `tools/icons/`, getrennt von den Paketen der App.
 - **Eigener Android-Code:** Änderungen gehören nach `android-src/`. Der Ordner `android/` wird bei jedem Bau neu erzeugt, `install.js` kopiert den Code nach `cap sync` hinein.
 
-Lokal vorbereiten (zum Bauen sind Java 17 und das Android SDK nötig):
+Lokal vorbereiten (zum Bauen sind Java 21 und das Android SDK nötig):
 ```
 npm ci
 npm run www
