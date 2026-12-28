@@ -59,6 +59,27 @@
       border-radius: 999px;
       font-weight: 600;
     }
+    .tabs {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 16px;
+      padding: 4px;
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .tabs button {
+      flex: 1 1 auto;
+      width: auto;
+      min-width: 0;
+      margin: 0;
+      padding: 12px 2px;
+      font-size: clamp(0.6rem, 3.1vw, 0.98rem);
+      background: transparent;
+      color: var(--muted);
+    }
+    .tabs button:hover:not(:disabled) { background: rgba(56, 189, 248, 0.08); color: var(--text); }
+    .tabs button[aria-selected="true"] { background: var(--accent); color: #082f49; opacity: 1; }
     .grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
@@ -231,6 +252,7 @@
       color: var(--muted);
     }
     .queue-item button { width: auto; margin: 0; padding: 8px 12px; }
+    .queue-item .move { padding: 8px 10px; }
     .queue-item .queue-open {
       flex: 1;
       min-width: 0;
@@ -286,13 +308,19 @@
       <span class="badge">100 % lokal auf deinem Gerät</span>
     </header>
 
-    <div class="grid">
+    <div class="tabs" role="tablist" aria-label="Was möchtest du tun?">
+      <button type="button" role="tab" id="tabConvert" data-mode="convert" aria-controls="tabPanel" aria-selected="true">Konvertierung</button>
+      <button type="button" role="tab" id="tabCompress" data-mode="compress" aria-controls="tabPanel" aria-selected="false">Komprimierung</button>
+      <button type="button" role="tab" id="tabMerge" data-mode="merge" aria-controls="tabPanel" aria-selected="false">Zusammenschneiden</button>
+    </div>
+
+    <div class="grid" id="tabPanel" role="tabpanel" aria-labelledby="tabConvert">
       <!-- Links: Datei laden & Format erkennen -->
       <div class="panel">
         <div class="panel-title">1. Dateien wählen</div>
         <label class="upload-box" id="dropZone" for="fileInput">
           <strong id="dropTitle">Eine oder mehrere Dateien wählen</strong>
-          <div style="font-size:0.82rem;margin-top:6px;">
+          <div id="dropFormats" style="font-size:0.82rem;margin-top:6px;">
             PNG, JPG, WEBP, BMP, GIF, SVG, MP4, MOV, WEBM, MKV, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)
           </div>
         </label>
@@ -308,11 +336,19 @@
 
       <!-- Rechts: Zielformate & Konvertierung -->
       <div class="panel">
-        <div class="panel-title">2. Zielformat &amp; Export</div>
-        <label class="field-label" for="targetFormat">Mögliche Zielformate</label>
+        <div class="panel-title" id="targetTitle">2. Zielformat &amp; Export</div>
+        <label class="field-label" for="targetFormat" id="targetLabel">Mögliche Zielformate</label>
         <select id="targetFormat" disabled>
           <option value="">-- Zuerst Datei laden --</option>
         </select>
+
+        <div id="directionRow" style="display:none;">
+          <label class="field-label" for="direction" style="margin-top:12px;">Anordnung der Bilder</label>
+          <select id="direction">
+            <option value="down">Untereinander</option>
+            <option value="right">Nebeneinander</option>
+          </select>
+        </div>
 
         <div class="quality-row" id="qualityRow">
           <div style="display:flex;justify-content:space-between;">
@@ -366,26 +402,41 @@
   </dialog>
 
   <script>
+    // Reiter „Konvertierung“
     const TARGET_MAP = {
-      png:  ["jpg","webp","pdf","docx","ico","bmp","svg","compress","zip"],
-      jpg:  ["png","webp","pdf","docx","ico","bmp","svg","compress","zip"],
-      webp: ["png","jpg","pdf","docx","ico","bmp","svg","compress","zip"],
-      bmp:  ["png","jpg","webp","pdf","docx","ico","compress","zip"],
-      gif:  ["png","jpg","webp","pdf","docx","compress","zip"],
-      svg:  ["png","jpg","webp","pdf","txt","compress","zip"],
-      pdf:  ["txt","md","html","docx","png","jpg","compress","zip"],
-      docx: ["txt","html","md","compress","zip"],
-      txt:  ["docx","html","md","pdf","zip"],
-      html: ["txt","docx","md","pdf","zip"],
-      md:   ["txt","html","docx","pdf","zip"],
-      json: ["txt","html","csv","zip"],
-      csv:  ["txt","html","json","zip"],
-      mp4:  ["compress"],
-      mov:  ["compress"],
-      webm: ["compress"],
-      mkv:  ["compress"]
+      png:  ["jpg","webp","pdf","docx","ico","bmp","svg"],
+      jpg:  ["png","webp","pdf","docx","ico","bmp","svg"],
+      webp: ["png","jpg","pdf","docx","ico","bmp","svg"],
+      bmp:  ["png","jpg","webp","pdf","docx","ico"],
+      gif:  ["png","jpg","webp","pdf","docx"],
+      svg:  ["png","jpg","webp","pdf","txt"],
+      pdf:  ["txt","md","html","docx","png","jpg"],
+      docx: ["txt","html","md"],
+      txt:  ["docx","html","md","pdf"],
+      html: ["txt","docx","md","pdf"],
+      md:   ["txt","html","docx","pdf"],
+      json: ["txt","html","csv"],
+      csv:  ["txt","html","json"],
+      mp4:  ["mov","webm","mkv","m4a","wav"],
+      mov:  ["mp4","webm","mkv","m4a","wav"],
+      webm: ["mp4","mov","mkv","m4a","wav"],
+      mkv:  ["mp4","mov","webm","m4a","wav"]
     };
+    const IMAGE_FORMATS = ["png","jpg","webp","bmp","gif","svg"];
     const VIDEO_FORMATS = ["mp4","mov","webm","mkv"];
+    const AUDIO_FORMATS = ["m4a","wav"];
+
+    // Reiter „Zusammenschneiden“: Was sich aus mehreren Dateien eines Formats machen lässt. Videos folgen später.
+    const MERGE_MAP = {
+      ...Object.fromEntries(IMAGE_FORMATS.map(f => [f, ["pdf","jpg","png"]])),
+      pdf:  ["pdf","txt","docx"],
+      docx: ["pdf","docx","txt"],
+      txt:  ["pdf","txt","docx"],
+      html: ["pdf","docx","txt"],
+      md:   ["pdf","md","docx","txt"],
+      json: ["json","csv","pdf","txt"],
+      csv:  ["csv","json","pdf","txt"]
+    };
 
     // Format nach dem Komprimieren: PNG, BMP und GIF können nicht verlustbehaftet speichern.
     // Reine Textformate stehen hier nicht, für sie gibt es das verlustfreie ZIP.
@@ -407,6 +458,8 @@
       md: "MD (Markdown)",
       html: "HTML (Webseite)",
       zip: "ZIP (verlustfrei komprimiert)",
+      m4a: "M4A (nur der Ton)",
+      wav: "WAV (nur der Ton, unkomprimiert)",
       csv: "CSV (Tabelle)",
       json: "JSON",
       mp4: "MP4 (Video)",
@@ -430,8 +483,25 @@
       zip: "application/zip",
       csv: "text/csv",
       json: "application/json",
-      mp4: "video/mp4"
+      mp4: "video/mp4",
+      mov: "video/quicktime",
+      webm: "video/webm",
+      mkv: "video/x-matroska",
+      m4a: "audio/mp4",
+      wav: "audio/wav"
     };
+
+    const MODES = {
+      convert: { verb: "Konvertieren", title: "2. Zielformat & Export", label: "Mögliche Zielformate" },
+      compress: { verb: "Komprimieren", title: "2. Komprimieren & Export", label: "Art der Komprimierung" },
+      merge: { verb: "Zusammenschneiden", title: "2. Zusammenschneiden & Export", label: "Eine gemeinsame Datei als" }
+    };
+
+    function targetsFor(fmt) {
+      if (mode === "merge") return MERGE_MAP[fmt] || [];
+      if (mode === "convert" || !TARGET_MAP[fmt]) return TARGET_MAP[fmt] || [];
+      return [...(COMPRESS_EXT[fmt] ? ["compress"] : []), ...(VIDEO_FORMATS.includes(fmt) ? [] : ["zip"])];
+    }
 
     const fileInput = document.getElementById("fileInput");
     const dropZone = document.getElementById("dropZone");
@@ -465,6 +535,13 @@
     const clearBtn = document.getElementById("clearBtn");
     const zipBtn = document.getElementById("zipBtn");
     const folderBtn = document.getElementById("folderBtn");
+    const dropFormats = document.getElementById("dropFormats");
+    const directionRow = document.getElementById("directionRow");
+    const directionSelect = document.getElementById("direction");
+    const tabs = [...document.querySelectorAll(".tabs button")];
+
+    let mode = "convert"; // offener Reiter: convert, compress oder merge
+    const chosenTarget = {}; // je Reiter das zuletzt gewählte Ziel
 
     let currentFile = null;
     let detectedFormat = null;
@@ -475,9 +552,11 @@
     let resultNote = ""; // Hinweis, der nach der Fertig-Meldung erscheint
 
     // Warteschlange: ab zwei Dateien, currentFile ist dann null
-    let queue = []; // { file, fmt, state: waiting|running|done|skipped|error, note, blob, name, row }
+    let queue = []; // { file, fmt, state: waiting|running|done|skipped|error, note, blob, name, settings, saved, row }
     let queueMode = false, queueRunning = false, queueStop = false;
     let singleRun = null; // laufende Konvertierung einer einzelnen Datei
+    let singleSaved = {}; // Ergebnisse der einzelnen Datei je Reiter, wie „saved“ in der Warteschlange
+    let mergeResult = null; // { blob, name, note }, gilt nur für die aktuelle Liste
 
     qualityRange.addEventListener("input", () => {
       qualityVal.textContent = `${qualityRange.value} %`;
@@ -505,6 +584,7 @@
       updateCompressInfo();
       updateSaveButtons();
       qualityRow.style.display = (t === "jpg" || t === "webp") ? "flex" : "none";
+      directionRow.style.display = mode === "merge" && (t === "jpg" || t === "png") ? "block" : "none";
     });
 
     async function detectFormat(file) {
@@ -527,33 +607,45 @@
       return TARGET_MAP[ext] ? ext : (ext || "unbekannt");
     }
 
-    // Bei mehreren Dateien stehen alle Formate zur Wahl, die mindestens eine davon kann, die häufigsten zuerst
+    function emptyTargetText(fmts) {
+      if (!fmts.length) return "-- Zuerst Datei laden --";
+      if (mode !== "merge") return "Keine Zielformate hinterlegt";
+      if (fmts.every(f => VIDEO_FORMATS.includes(f))) return "Für Videos noch nicht verfügbar";
+      return fmts.length < 2 ? "-- Noch eine Datei hinzufügen --" : "Diese Dateien passen nicht zusammen";
+    }
+
+    // Bei mehreren Dateien stehen alle Formate zur Wahl, die mindestens eine davon kann, die häufigsten zuerst.
+    // Zusammenschneiden braucht mindestens zwei passende Dateien.
     function populateTargets(...fmts) {
       const counts = new Map();
-      for (const f of fmts) for (const t of TARGET_MAP[f] || []) counts.set(t, (counts.get(t) || 0) + 1);
-      const targets = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
-      const previous = queueMode ? targetSelect.value : "";
+      for (const f of fmts) for (const t of targetsFor(f)) counts.set(t, (counts.get(t) || 0) + 1);
+      const targets = [...counts.keys()].filter(t => mode !== "merge" || counts.get(t) > 1).sort((a, b) => counts.get(b) - counts.get(a));
+      const previous = chosenTarget[mode] || (queueMode ? targetSelect.value : "");
+      delete chosenTarget[mode];
       targetSelect.innerHTML = "";
       if (!targets.length) {
-        targetSelect.innerHTML = `<option value="">Keine Zielformate hinterlegt</option>`;
+        targetSelect.innerHTML = `<option value="">${emptyTargetText(fmts)}</option>`;
         targetSelect.disabled = true;
         convertBtn.disabled = true;
         saveAsBtn.disabled = true;
         qualityRow.style.display = "none";
         compressRow.style.display = "none";
+        directionRow.style.display = "none";
+        updateSaveButtons();
         return;
       }
       const same = new Set(fmts).size === 1 ? fmts[0] : null;
       for (const t of targets) {
         const opt = document.createElement("option");
         opt.value = t;
-        opt.textContent = t !== "compress" ? FORMAT_LABELS[t]
+        opt.textContent = mode === "merge" ? mergeLabel(t)
+          : t !== "compress" ? FORMAT_LABELS[t]
           : !same ? "Komprimieren"
           : COMPRESS_EXT[same] === same ? `Komprimieren (bleibt ${same.toUpperCase()})` : `Komprimieren (als ${COMPRESS_EXT[same].toUpperCase()})`;
         if (counts.get(t) < fmts.length) opt.textContent += ` – ${counts.get(t)} von ${fmts.length} Dateien`;
         targetSelect.appendChild(opt);
       }
-      if (counts.has(previous)) targetSelect.value = previous;
+      if (targets.includes(previous)) targetSelect.value = previous;
       targetSelect.disabled = convertBtn.disabled = saveAsBtn.disabled = queueRunning;
       targetSelect.dispatchEvent(new Event("change"));
     }
@@ -569,6 +661,7 @@
       activeVideo?.cancel();
       currentFile = file;
       detectedFormat = null;
+      singleSaved = {};
       const fmt = await detectFormat(file);
       if (currentFile !== file) return; // inzwischen wurde eine andere Datei gewählt
       detectedFormat = fmt;
@@ -585,14 +678,15 @@
 
       showPreview(previewBox, "Vorher", file, detectedFormat);
       populateTargets(detectedFormat);
-      addBtn.style.display = "block";
+      clearBtn.textContent = "Datei entfernen";
+      addBtn.style.display = clearBtn.style.display = "block";
     }
 
     // Eine einzelne Datei läuft wie bisher, mehrere oder zusätzliche kommen in die Warteschlange
     function handleFiles(files, add = false) {
       files = [...files];
-      if (!files.length) return;
-      if (queueMode || files.length > 1 || (add && currentFile)) return addToQueue(files, add);
+      if (!files.length || (queueRunning && mode === "merge")) return; // beim Zusammenschneiden steht die Liste fest
+      if (queueMode || mode === "merge" || files.length > 1 || (add && currentFile)) return addToQueue(files, add);
       return handleSelectedFile(files[0]);
     }
     for (const input of [fileInput, addInput]) input.addEventListener("change", () => {
@@ -615,7 +709,64 @@
       }
     });
 
-    async function imageToCanvas(file, maxDim = null, bg = null) {
+    // ---- Reiter ----
+    // Die Dateien gelten für alle Reiter, Ergebnisse merkt sich jeder Reiter selbst
+    const lockTabs = on => tabs.forEach(t => { t.disabled = on; });
+    const pickResult = ({ state, note, blob, name, settings }) => ({ state, note, blob, name, settings });
+    const NO_RESULT = { state: "waiting", note: "", blob: null, name: null, settings: null };
+
+    async function switchMode(next) {
+      if (next === mode) return;
+      const left = mode;
+      chosenTarget[left] = targetSelect.value;
+      mode = next;
+      for (const t of tabs) t.setAttribute("aria-selected", String(t.dataset.mode === mode));
+      document.getElementById("tabPanel").setAttribute("aria-labelledby", tabs.find(t => t.dataset.mode === mode).id);
+      document.getElementById("targetTitle").textContent = MODES[mode].title;
+      document.getElementById("targetLabel").textContent = MODES[mode].label;
+      dropFormats.textContent = `${mode === "merge" ? "PNG, JPG, WEBP, BMP, GIF, SVG" : "PNG, JPG, WEBP, BMP, GIF, SVG, MP4, MOV, WEBM, MKV"}, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)`;
+      statusEl.textContent = "";
+      resultBox.style.display = "none";
+      clearPreview(resultPreview);
+
+      if (queueMode) {
+        for (const item of queue) {
+          item.saved[left] = pickResult(item);
+          Object.assign(item, item.saved[mode] || NO_RESULT);
+        }
+        // Eine einzelne Datei läuft außerhalb von „Zusammenschneiden“ ohne Liste
+        if (left === "merge" && queue.length === 1) {
+          const [{ file, saved }] = queue;
+          clearAll();
+          await handleSelectedFile(file);
+          if (currentFile !== file) return;
+          singleSaved = saved;
+          return showSingleResult();
+        }
+        queue.forEach(renderItem);
+        return refreshQueue();
+      }
+      if (mode === "merge" && currentFile) {
+        const saved = singleSaved;
+        await addToQueue([], true);
+        if (queue.length) queue[0].saved = saved;
+        return;
+      }
+      populateTargets(...(detectedFormat ? [detectedFormat] : []));
+      showSingleResult();
+    }
+    for (const t of tabs) t.addEventListener("click", () => switchMode(t.dataset.mode));
+
+    function showSingleResult() {
+      const result = singleSaved[mode];
+      if (!result) return;
+      updateResultUI(result.blob, result.name, result.settings.startsWith("compress") ? currentFile.size : 0);
+      showPreview(resultPreview, "Nachher", result.blob, extOf(result.name));
+    }
+    const extOf = name => name.split(".").pop().toLowerCase();
+
+    // Lädt ein Bild und übergibt es mit seinen Maßen an use(img, w, h)
+    async function withImage(file, use) {
       const url = URL.createObjectURL(file);
       try {
         const img = await new Promise((resolve, reject) => {
@@ -624,8 +775,14 @@
           el.onerror = () => reject(new Error("Bild kann nicht gelesen werden (beschädigt oder nicht unterstützt)."));
           el.src = url;
         });
-        let w = img.naturalWidth || img.width || 512;
-        let h = img.naturalHeight || img.height || 512;
+        return use(img, img.naturalWidth || img.width || 512, img.naturalHeight || img.height || 512);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    function imageToCanvas(file, maxDim = null, bg = null) {
+      return withImage(file, (img, w, h) => {
         if (maxDim && (w > maxDim || h > maxDim)) {
           const ratio = Math.min(maxDim / w, maxDim / h);
           w = Math.max(1, Math.round(w * ratio));
@@ -638,9 +795,7 @@
         if (bg) { ctx.fillStyle = bg; ctx.fillRect(0, 0, w, h); }
         ctx.drawImage(img, 0, 0, w, h);
         return canvas;
-      } finally {
-        URL.revokeObjectURL(url);
-      }
+      });
     }
 
     function canvasToBmpBlob(canvas) {
@@ -949,8 +1104,8 @@ ${pageText}
     }
     // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
     const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
-    const toCsv = rows => rows.map(r => r.map(v => {
-      const s = csvSafe(String(v));
+    const toCsv = (rows, safe = csvSafe) => rows.map(r => r.map(v => {
+      const s = safe(String(v));
       return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }).join(";")).join("\r\n");
 
@@ -993,6 +1148,14 @@ ${pageText}
       };
       video.src = URL.createObjectURL(blob); // wird in clearPreview freigegeben, solange braucht der Player sie
       return video;
+    }
+
+    function previewAudio(blob) {
+      const audio = el("audio");
+      audio.controls = true;
+      audio.preload = "metadata";
+      audio.src = URL.createObjectURL(blob); // wird in clearPreview freigegeben
+      return audio;
     }
 
     // Dateiinhalte sind nicht vertrauenswürdig: Die leere sandbox sperrt Skripte, Formulare und Pop-ups,
@@ -1052,6 +1215,7 @@ ${pageText}
     async function buildPreview(blob, fmt, setInfo) {
       if (["png", "jpg", "webp", "bmp", "gif", "svg", "ico"].includes(fmt)) return previewImage(blob, setInfo);
       if (VIDEO_FORMATS.includes(fmt)) return previewVideo(blob, setInfo);
+      if (AUDIO_FORMATS.includes(fmt)) return previewAudio(blob);
       if (fmt === "pdf") return await previewPdf(blob, setInfo);
       if (fmt === "zip") return await previewZip(blob, setInfo);
       if (fmt === "docx") {
@@ -1072,7 +1236,7 @@ ${pageText}
 
     function clearPreview(box) {
       box._job = null;
-      box.querySelectorAll("video").forEach(v => URL.revokeObjectURL(v.src));
+      box.querySelectorAll("video,audio").forEach(v => URL.revokeObjectURL(v.src));
       box.replaceChildren();
     }
 
@@ -1094,7 +1258,7 @@ ${pageText}
       }
       if (box._job !== job) return; // inzwischen wurde etwas anderes gewählt
       body.replaceChildren(item || el("div", "preview-item", "Keine Vorschau möglich"));
-      if (!item) return;
+      if (!item || item.matches("audio")) return;
       const open = el("button", "secondary", "Groß ansehen");
       open.type = "button";
       open.addEventListener("click", () => openLarge(body));
@@ -1338,17 +1502,21 @@ ${pageText}
       return canvas;
     }
 
+    async function loadPdf(file, verb) {
+      try {
+        const doc = await PDFLib.PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false, parseSpeed: 1500 });
+        if (!doc.getPageCount()) throw new Error("keine Seiten"); // pdf-lib überspringt Defektes stillschweigend
+        return doc;
+      } catch (err) {
+        throw new Error(/encrypted/i.test(err.message) ? `Das PDF ist geschützt und lässt sich nicht ${verb}.` : "Das PDF kann nicht gelesen werden.");
+      }
+    }
+
     // Komprimiert nur die Bilder im PDF. Text, Schriften, Links und Formulare bleiben, wie sie sind.
     async function compressPdf(file, target) {
-      const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray, PDFRef } = PDFLib;
+      const { PDFName, PDFRawStream, PDFDict, PDFArray, PDFRef } = PDFLib;
       const N = k => PDFName.of(k);
-      let doc;
-      try {
-        doc = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false, parseSpeed: 1500 });
-        if (!doc.getPageCount()) throw new Error("keine Seiten"); // pdf-lib überspringt Defektes stillschweigend
-      } catch (err) {
-        throw new Error(/encrypted/i.test(err.message) ? "Das PDF ist geschützt und lässt sich nicht komprimieren." : "Das PDF kann nicht gelesen werden.");
-      }
+      const doc = await loadPdf(file, "komprimieren");
       const context = doc.context, objects = context.enumerateIndirectObjects();
       const channelsOf = cs => {
         const kind = cs instanceof PDFArray ? cs.lookup(0) : cs;
@@ -1545,9 +1713,9 @@ ${pageText}
       return { audio: Math.round(audio), video: Math.round(video), width: even(width), height: even(height) };
     }
 
+    // Öffnet das Video und wandelt es um. plan(M, track, sound, input) liefert das Ausgabeformat und die Einstellungen.
     let activeVideo = null;
-    async function compressVideo(file, target) {
-      if (typeof VideoEncoder === "undefined") throw new Error("Dieses Gerät kann keine Videos komprimieren.");
+    async function runVideo(file, target, label, plan) {
       const job = activeVideo = { canceled: false, cancel() { this.canceled = true; this.conversion?.cancel(); } };
       const check = () => { if (job.canceled) throw new Error("Abgebrochen."); };
       cancelBtn.style.display = "block";
@@ -1557,33 +1725,16 @@ ${pageText}
         input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
         if (!await input.canRead()) throw new Error("Das Video kann nicht gelesen werden.");
         const track = await input.getPrimaryVideoTrack(), sound = await input.getPrimaryAudioTrack();
-        if (!track) throw new Error("Die Datei enthält kein Video.");
-        const width = await track.getDisplayWidth(), height = await track.getDisplayHeight();
-        const audioBitrate = sound ? (await sound.computePacketStats()).averageBitrate : 0;
-        const fps = (await track.computePacketStats(200)).averagePacketRate || 30;
-        const plan = planVideo({ duration: await input.computeDuration() || 1, width, height, fps, audioBitrate }, target);
+        const { format, ...options } = await plan(M, track, sound, input);
         check();
-
-        // Ton nur neu kodieren, wenn er kleiner werden muss. AAC spielt überall ab, Opus ist der Ersatz.
-        let audio = {};
-        if (sound && plan.audio < audioBitrate * 0.9) {
-          const quality = new M.Quality({ bitrate: plan.audio });
-          const codec = await M.getFirstEncodableAudioCodec(["aac", "opus"],
-            { numberOfChannels: await sound.getNumberOfChannels(), sampleRate: await sound.getSampleRate(), quality });
-          if (codec) audio = { codec, quality, forceTranscode: true };
-        }
-        const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), target: new M.BufferTarget() });
-        const conversion = job.conversion = await M.Conversion.init({
-          input, output, tracks: "primary", audio,
-          video: { codec: "avc", quality: new M.Quality({ bitrate: plan.video }), forceTranscode: true,
-            ...(plan.width < width ? { width: plan.width, height: plan.height, fit: "fill" } : {}) }
-        });
+        const output = new M.Output({ format, target: new M.BufferTarget() });
+        const conversion = job.conversion = await M.Conversion.init({ input, output, tracks: "primary", ...options });
         // Nie stillschweigend Bild oder Ton weglassen
-        if (!conversion.isValid || conversion.discardedTracks.length) throw new Error("Dieses Gerät kann das Videoformat nicht verarbeiten.");
-        conversion.onProgress = p => { statusEl.textContent = `Video wird komprimiert: ${Math.floor(p * 100)} %${keepOpenHint()}`; };
+        if (!conversion.isValid || conversion.discardedTracks.some(t => t.reason !== "discarded_by_user")) throw new Error("Dieses Gerät kann das Videoformat nicht verarbeiten.");
+        conversion.onProgress = p => { statusEl.textContent = `${label}: ${Math.floor(p * 100)} %${keepOpenHint()}`; };
         check();
         await conversion.execute();
-        return new Blob([output.target.buffer], { type: MIME_TYPES.mp4 });
+        return new Blob([output.target.buffer], { type: MIME_TYPES[target] });
       } catch (err) {
         check();
         throw err;
@@ -1591,6 +1742,55 @@ ${pageText}
         input?.dispose();
         if (activeVideo === job) { activeVideo = null; if (!queueRunning) cancelBtn.style.display = "none"; }
       }
+    }
+
+    function compressVideo(file, target) {
+      if (typeof VideoEncoder === "undefined") throw new Error("Dieses Gerät kann keine Videos komprimieren.");
+      return runVideo(file, "mp4", "Video wird komprimiert", async (M, track, sound, input) => {
+        if (!track) throw new Error("Die Datei enthält kein Video.");
+        const width = await track.getDisplayWidth(), height = await track.getDisplayHeight();
+        const audioBitrate = sound ? (await sound.computePacketStats()).averageBitrate : 0;
+        const fps = (await track.computePacketStats(200)).averagePacketRate || 30;
+        const plan = planVideo({ duration: await input.computeDuration() || 1, width, height, fps, audioBitrate }, target);
+
+        // Ton nur neu kodieren, wenn er kleiner werden muss. AAC spielt überall ab, Opus ist der Ersatz.
+        let audio = {};
+        if (sound && plan.audio < audioBitrate * 0.9) {
+          const quality = new M.Quality({ bitrate: plan.audio });
+          const codec = await audioCodecFor(M, sound, quality);
+          if (codec) audio = { codec, quality, forceTranscode: true };
+        }
+        return { format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), audio,
+          video: { codec: "avc", quality: new M.Quality({ bitrate: plan.video }), forceTranscode: true,
+            ...(plan.width < width ? { width: plan.width, height: plan.height, fit: "fill" } : {}) } };
+      });
+    }
+
+    const audioCodecFor = async (M, sound, quality) => await M.getFirstEncodableAudioCodec(["aac", "opus"],
+      { numberOfChannels: await sound.getNumberOfChannels(), sampleRate: await sound.getSampleRate(), quality });
+
+    // Passt der Inhalt ins neue Format, wird er unverändert übernommen. Das geht schnell und kostet keine Qualität.
+    function convertVideo(file, target) {
+      return runVideo(file, target, AUDIO_FORMATS.includes(target) ? "Ton wird gespeichert" : "Video wird konvertiert", async (M, track, sound) => {
+        const mp4 = { fastStart: "in-memory" };
+        if (AUDIO_FORMATS.includes(target)) {
+          if (!sound) throw new Error("Das Video hat keinen Ton.");
+          if (target === "wav") return { format: new M.WavOutputFormat(), video: { discard: true } };
+          const codec = await sound.getCodec() === "aac" ? "aac" : await audioCodecFor(M, sound);
+          return { format: new M.Mp4OutputFormat(mp4), video: { discard: true }, audio: codec ? { codec } : {} };
+        }
+        if (!track) throw new Error("Die Datei enthält kein Video.");
+        if (target === "webm") return { format: new M.WebMOutputFormat() };
+        if (target === "mkv") return { format: new M.MkvOutputFormat() };
+        // VP8, VP9 und Opus spielen in MP4 und MOV längst nicht überall, deshalb H.264 und AAC, wenn das Gerät es kann
+        const options = { format: target === "mov" ? new M.MovOutputFormat(mp4) : new M.Mp4OutputFormat(mp4) };
+        if (!["avc", "hevc"].includes(await track.getCodec())) options.video = { codec: "avc" };
+        if (sound && await sound.getCodec() !== "aac") {
+          const codec = await audioCodecFor(M, sound);
+          if (codec) options.audio = { codec };
+        }
+        return options;
+      });
     }
 
     async function compressFile(file, src, percent) {
@@ -1616,6 +1816,7 @@ ${pageText}
       const quality = Number(qualityRange.value) / 100;
 
       if (target === "compress") return await compressFile(file, src, Number(compressRange.value));
+      if (VIDEO_FORMATS.includes(src)) return await convertVideo(file, target);
 
       if (target === "zip") {
         const zip = new JSZip();
@@ -1771,18 +1972,19 @@ ${pageText}
     // Die Android-WebView kennt showSaveFilePicker, bricht aber immer sofort ab.
     const hasPicker = () => !isNative() && typeof window.showSaveFilePicker === "function";
     const hasFolderPicker = () => isNative() || typeof window.showDirectoryPicker === "function";
+    const isMulti = () => queueMode && mode !== "merge"; // mehrere Ergebnisse statt einem
     function updateSaveButtons() {
       const show = (el, on) => { el.style.display = on ? "block" : "none"; };
-      const verb = targetSelect.value === "compress" ? "Komprimieren" : "Konvertieren";
+      const { verb } = MODES[mode], many = isMulti();
       convertBtn.textContent = isNative() ? verb : `${verb} & Downloaden`;
-      if (queueMode) convertBtn.textContent = `Alle ${verb.toLowerCase()}`;
-      show(saveAsBtn, hasPicker() && !queueMode);
-      show(directDownloadLink, !isNative() && !queueMode);
-      show(resultSaveAsBtn, (isNative() || hasPicker()) && !queueMode);
-      show(zipBtn, queueMode);
-      show(folderBtn, queueMode);
+      if (many) convertBtn.textContent = `Alle ${verb.toLowerCase()}`;
+      show(saveAsBtn, hasPicker() && !queueMode && mode !== "merge");
+      show(directDownloadLink, !isNative() && !many);
+      show(resultSaveAsBtn, (isNative() || hasPicker()) && !many);
+      show(zipBtn, many);
+      show(folderBtn, many);
       folderBtn.textContent = hasFolderPicker() ? "Alle einzeln in Ordner speichern" : "Alle einzeln herunterladen";
-      shareBtn.textContent = queueMode ? "Alle teilen" : "Teilen";
+      shareBtn.textContent = many ? "Alle teilen" : "Teilen";
     }
     updateSaveButtons();
     if (isNative()) clearExports();
@@ -1838,6 +2040,7 @@ ${pageText}
     }
 
     function runConversion(useFolderPicker) {
+      if (mode === "merge") return runMerge();
       if (queueMode) return runQueue();
       return singleRun = convertSingle(useFolderPicker);
     }
@@ -1859,15 +2062,18 @@ ${pageText}
         }
       }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
+      lockTabs(true);
+      const settings = settingsKey(target), saved = singleSaved;
       statusEl.textContent = compress ? "Wird komprimiert..." : "Wird konvertiert...";
       const before = compress ? file.size : 0, isVideo = VIDEO_FORMATS.includes(src);
       let finished = false;
       if (isVideo) await background("start", file.name);
       try {
         const outBlob = await buildOutputBlob(target, file, src);
-        if (queueMode) return; // die Datei steht inzwischen in der Warteschlange
+        if (currentFile !== file) return; // inzwischen entfernt, ersetzt oder in der Warteschlange
         if (forceExt) outName = outputName(file, src, target, forceExt);
         finished = true;
+        saved[mode] = { state: "done", note: resultNote, blob: outBlob, name: outName, settings };
         updateResultUI(outBlob, outName, before);
         showPreview(resultPreview, "Nachher", outBlob, forceExt || ext);
         if (handle) {
@@ -1881,10 +2087,11 @@ ${pageText}
         }
         if (resultNote) statusEl.textContent += `. ${resultNote}`;
       } catch (err) {
-        if (!queueMode) statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
+        if (currentFile === file) statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
       } finally {
         if (isVideo && !queueRunning) await background("stop", document.hidden && finished && `${file.name}. Tippen zum Speichern.`);
         convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
+        lockTabs(queueRunning);
       }
     }
 
@@ -1894,7 +2101,7 @@ ${pageText}
 
     async function addToQueue(files, keepCurrent) {
       if (!queueMode) {
-        if (keepCurrent) files = [currentFile, ...files];
+        if (keepCurrent && currentFile) files = [currentFile, ...files];
         activeVideo?.cancel();
         queueMode = true;
         currentFile = detectedFormat = lastOutputBlob = lastOutputName = null;
@@ -1905,7 +2112,7 @@ ${pageText}
         dropTitle.textContent = "Weitere Dateien hinzufügen";
       }
       const list = queue; // „Liste leeren“ legt eine neue an
-      const items = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file), state: "waiting", note: "" })));
+      const items = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file), ...NO_RESULT, saved: {} })));
       if (list !== queue) return;
       for (const item of items) {
         queue.push(item);
@@ -1913,6 +2120,7 @@ ${pageText}
         renderItem(item);
       }
       queueList.append(...items.map(i => i.row));
+      listChanged();
       refreshQueue();
     }
 
@@ -1930,9 +2138,37 @@ ${pageText}
       remove.addEventListener("click", () => {
         queue.splice(queue.indexOf(item), 1);
         item.row.remove();
-        if (queue.length || queueRunning) refreshQueue(); else clearQueue();
+        listChanged();
+        if (queue.length || queueRunning) refreshQueue(); else clearAll();
       });
-      item.row.replaceChildren(open, remove);
+      item.row.replaceChildren(open, ...(mode === "merge" ? [moveButton(item, -1), moveButton(item, 1)] : []), remove);
+    }
+
+    // Beim Zusammenschneiden zählt die Reihenfolge
+    function moveButton(item, step) {
+      const button = el("button", "secondary move", step < 0 ? "↑" : "↓");
+      button.type = "button";
+      button.setAttribute("aria-label", `${item.file.name} nach ${step < 0 ? "oben" : "unten"}`);
+      button.addEventListener("click", () => {
+        const from = queue.indexOf(item), to = from + step;
+        if (to < 0 || to >= queue.length) return;
+        [queue[from], queue[to]] = [queue[to], queue[from]];
+        if (step < 0) queue[from].row.before(item.row); else queue[from].row.after(item.row);
+        listChanged();
+        refreshQueue();
+        item.row.querySelectorAll(".move")[step < 0 ? 0 : 1].focus();
+      });
+      return button;
+    }
+
+    // Eine geänderte Liste macht das zusammengeschnittene Ergebnis ungültig
+    function listChanged() {
+      mergeResult = null;
+      for (const item of queue) delete item.saved.merge;
+      if (mode !== "merge") return;
+      clearPreview(resultPreview);
+      statusEl.textContent = "";
+      for (const item of queue) if (item.state !== "waiting") setItem(item, "waiting");
     }
 
     const doneItems = () => queue.filter(i => i.state === "done");
@@ -1945,17 +2181,22 @@ ${pageText}
     function refreshQueue() {
       updateQueueInfo();
       addBtn.style.display = "none"; // das Auswahlfeld fügt jetzt selbst hinzu
+      clearBtn.textContent = "Liste leeren";
       clearBtn.style.display = queueRunning ? "none" : "block";
       populateTargets(...queue.map(i => i.fmt));
       if (!queueRunning) showQueueResult();
     }
 
-    function clearQueue() {
+    function clearAll() {
+      activeVideo?.cancel();
       queue = [];
       queueMode = false;
+      currentFile = detectedFormat = lastOutputBlob = lastOutputName = mergeResult = null;
+      singleSaved = {};
       queueList.replaceChildren();
       clearPreview(previewBox);
-      resultBox.style.display = clearBtn.style.display = qualityRow.style.display = compressRow.style.display = "none";
+      clearPreview(resultPreview);
+      resultBox.style.display = clearBtn.style.display = addBtn.style.display = directionRow.style.display = qualityRow.style.display = compressRow.style.display = "none";
       statusEl.textContent = "";
       fileInfo.textContent = "Noch keine Datei geladen.";
       dropTitle.textContent = "Eine oder mehrere Dateien wählen";
@@ -1963,11 +2204,12 @@ ${pageText}
       targetSelect.disabled = convertBtn.disabled = saveAsBtn.disabled = true;
       updateSaveButtons();
     }
-    clearBtn.addEventListener("click", clearQueue);
+    clearBtn.addEventListener("click", clearAll);
 
     function setQueueRunning(on) {
       queueRunning = on;
-      targetSelect.disabled = qualityRange.disabled = compressRange.disabled = convertBtn.disabled = on;
+      targetSelect.disabled = directionSelect.disabled = qualityRange.disabled = compressRange.disabled = convertBtn.disabled = on;
+      lockTabs(on);
       cancelBtn.style.display = on ? "block" : "none";
     }
 
@@ -1997,6 +2239,8 @@ ${pageText}
       return screenFrame(run);
     };
 
+    const settingsKey = target => [target, qualityRange.value, compressRange.value].join();
+
     // Eine Datei nach der anderen, damit der Speicher auch bei vielen Dateien reicht.
     // Während des Laufs hinzugefügte Dateien kommen mit dran.
     async function runQueue() {
@@ -2010,11 +2254,11 @@ ${pageText}
       await background("start", `${queue.length} Dateien`);
       await singleRun;
       // Fertige Dateien nur neu bearbeiten, wenn sich die Einstellungen geändert haben
-      const settings = [target, qualityRange.value, compressRange.value].join();
+      const settings = settingsKey(target);
       for (const item of queue) if (item.state !== "done" || item.settings !== settings) setItem(item, "waiting");
       let item;
       while (!queueStop && (item = queue.find(i => i.state === "waiting"))) {
-        if (!TARGET_MAP[item.fmt]?.includes(target)) {
+        if (!targetsFor(item.fmt).includes(target)) {
           setItem(item, "skipped", item.fmt === target ? `ist schon ${target.toUpperCase()}` : "dieses Ziel gibt es für das Format nicht");
           continue;
         }
@@ -2038,7 +2282,7 @@ ${pageText}
       const ready = doneItems().length;
       await background("stop", document.hidden && !queueStop && `${ready} von ${queue.length} Dateien fertig. Tippen zum Speichern.`);
       setQueueRunning(false);
-      if (!queue.length) return clearQueue(); // während des Laufs alles entfernt
+      if (!queue.length) return clearAll(); // während des Laufs alles entfernt
       refreshQueue();
       statusEl.textContent = queueStop ? "Abgebrochen. Fertige Dateien kannst du trotzdem speichern."
         : ready ? "Fertig. Jetzt speichern oder teilen." : "Keine Datei konnte verarbeitet werden. Gründe stehen in der Liste.";
@@ -2051,13 +2295,174 @@ ${pageText}
     }
 
     function showQueueResult() {
+      if (mode === "merge") {
+        if (!mergeResult) { resultBox.style.display = "none"; return; }
+        updateResultUI(mergeResult.blob, mergeResult.name);
+        showPreview(resultPreview, "Ergebnis", mergeResult.blob, extOf(mergeResult.name));
+        return;
+      }
       const done = doneItems();
       resultBox.style.display = done.length ? "block" : "none";
       if (!done.length) return;
       const sum = f => done.reduce((n, i) => n + f(i), 0);
+      updateSaveButtons();
       const size = formatSize(sum(i => i.blob.size)), before = formatSize(sum(i => i.file.size));
       resultTitle.textContent = `${done.length} von ${queue.length} Dateien fertig (${size}${done[0].settings.startsWith("compress") ? ` statt ${before}` : ""})`;
       shareBtn.style.display = isNative() || navigator.canShare?.({ files: resultFiles() }) ? "block" : "none";
+    }
+
+    // ---- Zusammenschneiden ----
+    // Aus Word, HTML und Markdown lässt sich ohne Layout-Programm nur der Text übernehmen
+    const mergeLabel = t => ({
+      pdf: "PDF (alle Seiten nacheinander)", jpg: "JPG (ein großes Bild)", png: "PNG (ein großes Bild)",
+      docx: "DOCX (Word, nur der Text)", txt: "TXT (nur der Text)", csv: "CSV (eine Tabelle)", json: "JSON (eine Liste)"
+    })[t] || FORMAT_LABELS[t];
+
+    async function runMerge() {
+      const target = targetSelect.value;
+      if (queueRunning || !target) return;
+      const items = queue.filter(i => targetsFor(i.fmt).includes(target));
+      queueStop = false; resultNote = ""; mergeResult = null;
+      resultBox.style.display = clearBtn.style.display = "none";
+      clearPreview(resultPreview);
+      setQueueRunning(true);
+      dropZone.inert = queueList.inert = true;
+      for (const item of queue) setItem(item, items.includes(item) ? "waiting" : "skipped",
+        items.includes(item) ? "" : VIDEO_FORMATS.includes(item.fmt) ? "Videos gehen hier noch nicht" : "passt nicht zu diesem Ziel");
+      await background("start", `${items.length} Dateien`);
+
+      let current = null;
+      // Meldet, welche Datei gerade dran ist. Ohne Datei: alle gelesen, das Ergebnis wird geschrieben.
+      const step = async item => {
+        if (current) setItem(current, "done");
+        current = item;
+        statusEl.textContent = item ? `Datei ${items.indexOf(item) + 1} von ${items.length}: ${item.file.name} ${keepOpenHint()}` : "Ergebnis wird erstellt ...";
+        if (item) {
+          setItem(item, "running");
+          background("update", `Datei ${items.indexOf(item) + 1} von ${items.length}`);
+        }
+        if (!document.hidden) await new Promise(r => setTimeout(r)); // Anzeige und „Abbrechen“ kommen zwischendurch dran
+        if (queueStop) throw new Error("Abgebrochen.");
+      };
+      let message;
+      try {
+        const blob = await mergeFiles(items, target, step);
+        if (queueStop) throw new Error("Abgebrochen.");
+        mergeResult = { blob, name: `${items[0].file.name.replace(/\.[^/.]+$/, "")}_zusammen.${target}` };
+        message = `Zusammengeschnitten: ${mergeResult.name}${resultNote && `. ${resultNote}`}`;
+      } catch (err) {
+        message = queueStop ? "Abgebrochen." : `Fehler${current ? ` bei ${current.file.name}` : ""}: ${err.message || err}`;
+        for (const item of items) setItem(item, "waiting");
+        if (current && !queueStop) setItem(current, "error", err.message || String(err));
+      }
+      await background("stop", document.hidden && mergeResult && `${mergeResult.name}. Tippen zum Speichern.`);
+      dropZone.inert = queueList.inert = false;
+      setQueueRunning(false);
+      refreshQueue();
+      if (mergeResult && !isNative()) downloadUrl(lastObjectUrl, mergeResult.name);
+      statusEl.textContent = message;
+    }
+
+    async function mergeFiles(items, target, step) {
+      if (target === "pdf") return await mergeToPdf(items, step);
+      if (target === "jpg" || target === "png") return await mergeImages(items, target, step);
+      if (target === "csv" || target === "json") return await mergeTables(items, target, step);
+      const texts = [];
+      for (const item of items) {
+        await step(item);
+        texts.push(target === "md" ? await readText(item.file) : await textOf(item));
+      }
+      await step(null);
+      const text = texts.join("\n\n");
+      return target === "docx" ? await textToDocxBlob(text) : new Blob([text], { type: `${MIME_TYPES[target]};charset=utf-8` });
+    }
+
+    async function textOf({ file, fmt }) {
+      const text = await (await buildOutputBlob("txt", file, fmt)).text();
+      if (fmt === "docx" && !text.trim()) throw new Error("Das Word-Dokument enthält keinen Text.");
+      return text;
+    }
+
+    async function mergeToPdf(items, step) {
+      const out = await PDFLib.PDFDocument.create(), notes = new Set();
+      for (const item of items) {
+        await step(item);
+        let blob = item.file;
+        if (IMAGE_FORMATS.includes(item.fmt)) blob = await imageToPdfBlob(item.file);
+        else if (item.fmt !== "pdf") blob = await textToPdfBlob(await textOf(item));
+        if (["docx", "html", "md"].includes(item.fmt)) notes.add("Aus Word-, HTML- und Markdown-Dateien wurde nur der Text übernommen.");
+        const doc = await loadPdf(blob, "zusammenschneiden");
+        if (doc.catalog.has(PDFLib.PDFName.of("AcroForm"))) notes.add("Formulare und digitale Signaturen funktionieren im neuen PDF nicht mehr.");
+        for (const page of await out.copyPages(doc, doc.getPageIndices())) out.addPage(page);
+      }
+      await step(null);
+      resultNote = [...notes].join(" ");
+      return new Blob([await out.save()], { type: MIME_TYPES.pdf });
+    }
+
+    // Größere Zeichenflächen lehnen viele Handys ab
+    const MAX_SIDE = 16384, MAX_PIXELS = 50e6;
+    // Alle Bilder werden gleich breit (untereinander) oder gleich hoch (nebeneinander), ohne Rand dazwischen
+    async function mergeImages(items, target, step) {
+      const down = directionSelect.value === "down", sizes = [];
+      for (const item of items) {
+        await step(item);
+        sizes.push(await withImage(item.file, (img, w, h) => ({ w, h })));
+      }
+      const across = Math.max(...sizes.map(s => down ? s.w : s.h));
+      const along = sizes.reduce((sum, s) => sum + across * (down ? s.h / s.w : s.w / s.h), 0);
+      const scale = Math.min(1, MAX_SIDE / Math.max(across, along), Math.sqrt(MAX_PIXELS / (across * along)));
+      if (scale < 1) resultNote = "Die Bilder wurden verkleinert, weil das Ergebnis sonst zu groß wäre.";
+      const breadth = Math.max(1, Math.round(across * scale)), ends = [];
+      let position = 0;
+      for (const s of sizes) ends.push(Math.round(position += across * scale * (down ? s.h / s.w : s.w / s.h)));
+      const canvas = document.createElement("canvas"), length = Math.max(1, ends.at(-1));
+      canvas.width = down ? breadth : length;
+      canvas.height = down ? length : breadth;
+      const ctx = canvas.getContext("2d");
+      ctx.imageSmoothingQuality = "high";
+      if (target === "jpg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, canvas.width, canvas.height); }
+      for (const [i, item] of items.entries()) {
+        await step(item); // erst jetzt laden, damit nie alle Bilder gleichzeitig im Speicher sind
+        const from = i ? ends[i - 1] : 0, size = ends[i] - from;
+        await withImage(item.file, img => down ? ctx.drawImage(img, 0, from, breadth, size) : ctx.drawImage(img, from, 0, size, breadth));
+      }
+      await step(null);
+      return await encodeCanvas(canvas, MIME_TYPES[target], Number(qualityRange.value) / 100);
+    }
+
+    // Gleichnamige Spalten kommen zusammen, fehlende Werte bleiben leer
+    function mergeRows(tables) {
+      const columns = new Map(), head = [], body = [];
+      for (const [names = [], ...rows] of tables) {
+        const seen = new Map(), width = rows.reduce((n, r) => Math.max(n, r.length), names.length);
+        const at = Array.from({ length: width }, (_, i) => {
+          const name = String(names[i] ?? ""), n = (seen.get(name) || 0) + 1, key = `${n} ${name}`; // doppelte Namen getrennt halten
+          seen.set(name, n);
+          if (!columns.has(key)) { columns.set(key, head.length); head.push(name); }
+          return columns.get(key);
+        });
+        for (const r of rows) {
+          const line = [];
+          r.forEach((v, i) => { line[at[i]] = v; });
+          body.push(line);
+        }
+      }
+      return [head, ...body.map(r => head.map((_, i) => r[i] ?? ""))];
+    }
+
+    async function mergeTables(items, target, step) {
+      const parts = [];
+      for (const item of items) {
+        await step(item);
+        const { file, fmt } = item;
+        const raw = await readText(file), data = fmt === "csv" ? parseCsv(raw) : parseJson(raw);
+        if (target === "json") for (const entry of fmt === "csv" ? csvToObjects(data) : Array.isArray(data) ? data : [data]) parts.push(entry);
+        else parts.push(fmt === "csv" ? data : jsonToRows(data).map(r => r.map(v => csvSafe(String(v)))));
+      }
+      await step(null);
+      const text = target === "json" ? JSON.stringify(parts, null, 2) : toCsv(mergeRows(parts), v => v); // vorhandene CSV-Werte bleiben unverändert
+      return new Blob([text], { type: `${MIME_TYPES[target]};charset=utf-8` });
     }
 
     // Gleiche Namen bekommen eine Nummer: aus a.png und a.jpg wird a.webp und a (2).webp
@@ -2209,7 +2614,7 @@ ${pageText}
     });
 
     shareBtn.addEventListener("click", async () => {
-      if (queueMode) return shareQueue();
+      if (isMulti()) return shareQueue();
       if (!lastOutputBlob || !lastOutputName) return;
       if (isNative()) {
         try { await nativeShare(lastOutputBlob, lastOutputName); }

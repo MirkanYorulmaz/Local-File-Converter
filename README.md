@@ -24,8 +24,24 @@ npx cap add android
 npx cap sync android
 ```
 
+## Reiter
+Oben wählt man, was mit den Dateien passieren soll. Die Dateiliste gilt für alle drei Reiter, Ergebnisse merkt sich jeder Reiter selbst (`switchMode` in `index.html`).
+
+- **Konvertierung** (`TARGET_MAP`): Bilder, Dokumente und Texte wie bisher. Videos (MP4, MOV, WEBM, MKV) lassen sich untereinander umwandeln oder als reiner Ton speichern (M4A, WAV). Passt der Inhalt ins neue Format, wird er ohne Qualitätsverlust übernommen (`convertVideo`).
+- **Komprimierung**: kleiner machen oder verlustfrei als ZIP packen.
+- **Zusammenschneiden** (`MERGE_MAP`, `runMerge`): macht aus mehreren Dateien eine, in der Reihenfolge der Liste.
+
+| Ergebnis | Aus | Was passiert |
+| --- | --- | --- |
+| PDF | allem außer Videos | PDF-Seiten bleiben unverändert, Bilder bekommen je eine Seite, von Word, HTML und Markdown bleibt nur der Text |
+| JPG, PNG | Bildern | ein großes Bild, untereinander oder nebeneinander (höchstens 50 Megapixel) |
+| CSV, JSON | CSV, JSON | eine Tabelle, Spalten werden nach Namen zugeordnet |
+| TXT, DOCX, MD | Texten und PDFs (MD nur aus MD) | nur der Text |
+
+Videos lassen sich noch nicht zusammenschneiden.
+
 ## Komprimieren
-Das Zielformat „Komprimieren“ verkleinert Dateien per Regler von 0 bis 99 %. Die Prozentzahl ist das Ziel: 70 % heißt, die Datei soll etwa 70 % kleiner werden. Qualität, Auflösung und Bitrate richten sich danach (`fitSize` und `planVideo` in `index.html`).
+Der Reiter „Komprimierung“ verkleinert Dateien per Regler von 0 bis 99 %. Die Prozentzahl ist das Ziel: 70 % heißt, die Datei soll etwa 70 % kleiner werden. Qualität, Auflösung und Bitrate richten sich danach (`fitSize` und `planVideo` in `index.html`).
 
 | Quelle | Ergebnis | Was passiert |
 | --- | --- | --- |
@@ -56,7 +72,7 @@ npm test         # alle Tests (node --test)
 npm run cov      # Tests + Coverage, schlägt unter 95 % fehl
 ```
 - `harness.js` lädt `index.html` in jsdom und ersetzt Canvas, Image, Blob-URLs, pdf.js, Downloads, Teilen und den Dateidialog. Die echten Bibliotheken aus `lib/` (pdf-lib, JSZip, mammoth, marked, turndown, fontkit) laufen echt.
-- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `compress` (Komprimieren), `queue` (mehrere Dateien), `project` (Offline-Dateien, Manifest, Service Worker, App-Paket, Matrix aller Konvertierungen), `browser` (echter Chrome).
+- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `compress` (Komprimieren), `queue` (mehrere Dateien), `tabs` (Reiter, Zusammenschneiden, Videos umwandeln), `project` (Offline-Dateien, Manifest, Service Worker, App-Paket, Matrix aller Konvertierungen), `browser` (echter Chrome).
 - `browser.test.js` startet einen installierten Chrome und prüft, was `harness.js` nur nachbildet: Bildausgabe, pdf.js, CSP, Offline-Betrieb, Downloads und Komprimieren samt Video. Ohne Chrome werden diese Tests lokal übersprungen, in der CI schlagen sie fehl. Anderer Pfad: `CHROME_PATH=...`. Sie zählen nicht zur Coverage.
 - CI: `.github/workflows/tests.yml` läuft bei jedem Push.
 - Nicht automatisch getestet: echtes Aussehen, Touch-Gesten, die Android-WebView und der Android-Code – das bitte von Hand auf dem Handy prüfen.

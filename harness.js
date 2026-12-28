@@ -132,11 +132,13 @@ async function load(opts = {}) {
     tick: (ms = 20) => new Promise(r => setTimeout(r, ms)),
     pick: async f => { await win.handleSelectedFile(f); return f; },
     convert: async (f, target) => { await win.handleSelectedFile(f); return win.buildOutputBlob(target); },
+    // Öffnet den Reiter, in dem es das Ziel gibt
+    tab: target => win.switchMode(['compress', 'zip'].includes(target) ? 'compress' : 'convert'),
     queue: async (files, target) => {
-      await win.handleFiles(files); h.el('targetFormat').value = target; await win.runConversion(false);
+      await win.handleFiles(files); await h.tab(target); h.el('targetFormat').value = target; await win.runConversion(false);
     },
     run: async (f, target, picker = false) => {
-      await win.handleSelectedFile(f); h.el('targetFormat').value = target; await win.runConversion(picker);
+      await win.handleSelectedFile(f); await h.tab(target); h.el('targetFormat').value = target; await win.runConversion(picker);
     },
     sample: async kind => {
       const t = { png: [PNG, 'bild.png'], jpg: [JPEG, 'foto.jpg'], gif: [Buffer.from('GIF89a'), 'anim.gif'],
@@ -153,6 +155,38 @@ async function load(opts = {}) {
       if (t) return h.file(t[0], t[1]);
       if (kind === 'docx') return h.file(await h.bytes(await win.textToDocxBlob('Überschrift\nZeile & <x>')), 'a.docx');
       throw new Error('kein Sample für ' + kind);
+    },
+    // Nachbildung der Video-Bibliothek, der echte Ablauf steht in browser.test.js
+    mediabunny(o = {}) {
+      const v = h.st.video = { disposed: 0 };
+      win.VideoEncoder = class {};
+      class Target { }
+      const M = {
+        ...Object.fromEntries(['Mov', 'WebM', 'Mkv', 'Wav'].map(f => [`${f}OutputFormat`, class { kind = f; }])),
+        ALL_FORMATS: [], BlobSource: class {}, BufferTarget: Target, Mp4OutputFormat: class { kind = 'Mp4'; }, Quality: class { constructor(q) { Object.assign(this, q); } },
+        Output: class { constructor(x) { this.target = x.target; v.format = x.format.kind; } },
+        Input: class {
+          canRead = async () => !o.unreadable;
+          getPrimaryVideoTrack = async () => o.noVideo ? null : { getCodec: async () => o.videoCodec ?? 'avc', getDisplayWidth: async () => 1920, getDisplayHeight: async () => 1080, computePacketStats: async () => ({ averagePacketRate: o.fps ?? 30 }) };
+          getPrimaryAudioTrack = async () => o.silent ? null : { getCodec: async () => o.audioCodec ?? 'aac', computePacketStats: async () => ({ averageBitrate: 160000 }), getNumberOfChannels: async () => 2, getSampleRate: async () => 48000 };
+          computeDuration = async () => o.duration ?? 0.01;
+          dispose() { v.disposed++; }
+        },
+        getFirstEncodableAudioCodec: async () => o.noAudioCodec ? null : 'aac',
+        Conversion: { init: async x => (v.options = x, v.conversion = {
+          isValid: true, discardedTracks: o.discarded ? [{}] : [], cancel() { v.stop?.(new Error('canceled')); },
+          async execute() {
+            this.onProgress(0.345);
+            v.progress = h.el('status').textContent; v.cancelShown = h.el('cancelBtn').style.display;
+            if (o.hang) await new Promise((_, reject) => { v.stop = reject; });
+            x.output.target.buffer = new ArrayBuffer(400);
+          } }) }
+      };
+      win.Mediabunny = M;
+      h.get('mediabunny = null');
+      const append = win.Element.prototype.append.bind(h.doc.head);
+      h.doc.head.append = s => { append(s); (v.scripts = v.scripts || []).push(s.src); setTimeout(() => o.loadFail ? s.onerror() : s.onload(), 0); };
+      return v;
     },
     async finish() {
       // Laufende Vorschauen abwarten, sonst greifen sie auf das geschlossene Fenster zu
