@@ -43,7 +43,7 @@ function swEnv(extra = {}) {
   const cache = { addAll: async a => log.added.push(...a), put: async (r, res) => log.puts.push([r.url, res]) };
   const env = { URL, Promise, location: { origin: 'http://localhost' },
     self: { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() { log.skip++; }, clients: { claim() { log.claim++; } } },
-    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v5'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
+    caches: { open: async () => cache, keys: async () => ['fremdes-projekt', 'local-file-converter-v5', 'local-file-converter-v6'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
     fetch: async () => ({ clone: () => 'kopie' }), ...extra };
   vm.runInNewContext(sw, env);
   return { L, log };
@@ -62,7 +62,7 @@ test('sw.js: aktiviert, löscht alte Caches, ruft clients.claim', async () => {
   const { L, log } = swEnv();
   let p; L.activate({ waitUntil: x => { p = x; } });
   await p;
-  assert.deepEqual(log.deleted, ['alt']);
+  assert.deepEqual(log.deleted, ['local-file-converter-v5']);
   assert.equal(log.claim, 1);
 });
 test('sw.js: Netzwerk zuerst, offline aus dem Cache, Fremdes/POST ignoriert', async () => {
