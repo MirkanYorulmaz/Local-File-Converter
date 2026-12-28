@@ -32,7 +32,7 @@ Das Zielformat „Komprimieren“ verkleinert Dateien per Regler von 0 bis 99 %.
 | JPG, WEBP | gleiches Format | Qualität, bei starker Komprimierung auch Auflösung |
 | PNG, GIF / BMP | WEBP / JPG | wie oben, Transparenz und Animation bleiben |
 | PDF, DOCX | gleiches Format | nur eingebettete Bilder, Text und Schriften bleiben |
-| SVG | SVG | Leerraum weg, Pfade gerundet, eingebettete Bilder kleiner |
+| SVG | SVG | Skripte (DOMPurify, `cleanSvg`) und Leerraum weg, Pfade gerundet, eingebettete Bilder kleiner |
 | MP4, MOV, WEBM, MKV | MP4 (H.264) | WebCodecs des Geräts über [Mediabunny](https://github.com/Vanilagy/mediabunny) 1.66.8 (MPL-2.0, `mediabunny.min.cjs` aus dem npm-Paket) |
 
 Textformate (TXT, HTML, MD, JSON, CSV) lassen sich nur verlustfrei als ZIP komprimieren. `lib/` überwacht Dependabot nicht, Updates bitte von Hand prüfen.
