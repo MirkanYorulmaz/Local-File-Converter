@@ -8,7 +8,7 @@
   <title>Local File Converter</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
-  <link rel="apple-touch-icon" href="./icon-192.png" />
+  <link rel="apple-touch-icon" href="./icon-maskable-512.png" />
   <script src="./lib/pdf-lib.min.js"></script>
   <script src="./lib/fontkit.umd.min.js"></script>
   <script type="module" src="./lib/pdf.min.mjs"></script>
@@ -204,7 +204,7 @@
       font-size: 0.98rem;
       margin-top: 10px;
     }
-    select { background: var(--bg); color: var(--text); cursor: pointer; }
+    select { background: var(--bg); color: var(--text); cursor: pointer; font-size: 16px; } /* unter 16px zoomt iOS beim Antippen hinein */
     button {
       background: var(--accent);
       color: #082f49;
@@ -392,6 +392,7 @@
 
         <div class="hint">
           Deine Dateien bleiben auf deinem Gerät. Es wird nichts hochgeladen.
+          <div id="installHint" style="display:none;margin-top:8px;"></div>
         </div>
       </div>
     </div>
@@ -529,6 +530,7 @@
     const directDownloadLink = document.getElementById("directDownloadLink");
     const resultSaveAsBtn = document.getElementById("resultSaveAsBtn");
     const shareBtn = document.getElementById("shareBtn");
+    const installHint = document.getElementById("installHint");
     const dropTitle = document.getElementById("dropTitle");
     const queueList = document.getElementById("queueList");
     const addBtn = document.getElementById("addBtn");
@@ -1336,9 +1338,44 @@ ${pageText}
       return c;
     }
 
+    // Safari kann kein WEBP erzeugen und liefert stattdessen PNG. Dann übernimmt libwebp in einem Worker.
+    let webpWorker = null, webpJobs = 0, webpIdle = 0, nativeWebp = true;
+    function closeWebpWorker() {
+      webpWorker?.terminate();
+      webpWorker = null;
+    }
+    async function encodeWebp(canvas, quality) {
+      const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      clearTimeout(webpIdle);
+      webpJobs++;
+      try {
+        const worker = webpWorker ||= new Worker("./lib/webp/worker.js", { type: "module" });
+        const blob = await new Promise((resolve, reject) => {
+          const { port1, port2 } = new MessageChannel();
+          port1.onmessage = e => { port1.close(); resolve(e.data); };
+          worker.addEventListener("error", reject, { once: true });
+          worker.postMessage({ pixels: data, width, height, quality: quality * 100 }, [data.buffer, port2]);
+        });
+        if (blob) return blob;
+      } catch (err) {
+        closeWebpWorker();
+        console.warn("WEBP-Modul nicht nutzbar:", err);
+        throw new Error("WEBP wird von diesem Gerät nicht unterstützt.");
+      } finally {
+        // Speicher bald wieder freigeben, auf dem iPhone ist er knapp
+        if (!--webpJobs) webpIdle = setTimeout(closeWebpWorker, 5000);
+      }
+      throw new Error("Bild zu groß für dieses Gerät.");
+    }
+
     async function encodeCanvas(canvas, mime, quality) {
+      if (mime === "image/webp" && !nativeWebp) return await encodeWebp(canvas, quality);
       const out = await new Promise(res => canvas.toBlob(res, mime, quality));
       if (!out) throw new Error("Bild zu groß für dieses Gerät.");
+      if (mime === "image/webp" && out.type !== mime) {
+        nativeWebp = false;
+        return await encodeWebp(canvas, quality);
+      }
       if (out.type !== mime) throw new Error(mime.split("/")[1].toUpperCase() + " wird von diesem Gerät nicht unterstützt.");
       return out;
     }
@@ -1838,10 +1875,7 @@ ${pageText}
         if (target === "svg") return await canvasToSvgBlob(canvas);
 
         const mime = target === "jpg" ? "image/jpeg" : `image/${target}`;
-        const out = await new Promise(res => canvas.toBlob(res, mime, quality));
-        if (!out) throw new Error("Bild zu groß für dieses Gerät.");
-        if (out.type !== mime) throw new Error(target.toUpperCase() + " wird von diesem Gerät nicht unterstützt.");
-        return out;
+        return await encodeCanvas(canvas, mime, quality);
       }
 
       if (src === "pdf") {
@@ -1969,6 +2003,30 @@ ${pageText}
       }
     }
 
+    // iPads melden sich als Mac, haben aber einen Touchscreen
+    const isIos = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const isInstalled = () => navigator.standalone === true || !!window.matchMedia?.("(display-mode: standalone)").matches;
+    // iPhone und iPad speichern am zuverlässigsten über das Teilen-Menü („In Dateien sichern“)
+    const savesByShare = () => !isNative() && isIos() && !!navigator.canShare;
+    async function shareOrDownload(blob, filename) {
+      const files = [new File([blob], filename, { type: blob.type })];
+      if (savesByShare() && navigator.canShare({ files })) {
+        try { return await navigator.share({ files }); }
+        catch (err) { if (err?.name === "AbortError") throw err; } // Antippen zu lange her: dann als Download
+      }
+      downloadUrl(lastObjectUrl, filename);
+      statusEl.textContent = `Download gestartet: ${filename}`;
+    }
+
+    function showInstallHint() {
+      const ua = navigator.userAgent, macSafari = /Macintosh.*Version\/.*Safari/.test(ua);
+      const text = isIos() ? "Als App installieren: In Safari auf „Teilen“ tippen (je nach Version erst auf „…“), dann „Zum Home-Bildschirm“."
+        : macSafari ? "Als App installieren: In Safari oben im Menü „Ablage“ auf „Zum Dock hinzufügen“ klicken." : "";
+      installHint.textContent = text;
+      installHint.style.display = text && !isNative() && !isInstalled() ? "block" : "none";
+    }
+    showInstallHint();
+
     // Zeigt nur die Speicherwege, die auf diesem Gerät funktionieren.
     // Die Android-WebView kennt showSaveFilePicker, bricht aber immer sofort ab.
     const hasPicker = () => !isNative() && typeof window.showSaveFilePicker === "function";
@@ -1977,15 +2035,16 @@ ${pageText}
     function updateSaveButtons() {
       const show = (el, on) => { el.style.display = on ? "block" : "none"; };
       const { verb } = MODES[mode], many = isMulti();
-      convertBtn.textContent = isNative() ? verb : `${verb} & Downloaden`;
+      convertBtn.textContent = isNative() || savesByShare() ? verb : `${verb} & Downloaden`;
       if (many) convertBtn.textContent = `Alle ${verb.toLowerCase()}`;
       show(saveAsBtn, hasPicker() && !queueMode && mode !== "merge");
-      show(directDownloadLink, !isNative() && !many);
+      show(directDownloadLink, !isNative() && !many && !(savesByShare() && isInstalled()));
       show(resultSaveAsBtn, (isNative() || hasPicker()) && !many);
       show(zipBtn, many);
-      show(folderBtn, many);
+      show(folderBtn, many && !savesByShare());
       folderBtn.textContent = hasFolderPicker() ? "Alle einzeln in Ordner speichern" : "Alle einzeln herunterladen";
-      shareBtn.textContent = many ? "Alle teilen" : "Teilen";
+      shareBtn.textContent = savesByShare() ? (many ? "Alle sichern oder teilen" : "Sichern oder teilen") : many ? "Alle teilen" : "Teilen";
+      shareBtn.classList.toggle("secondary", !savesByShare());
     }
     updateSaveButtons();
     if (isNative()) clearExports();
@@ -2080,7 +2139,7 @@ ${pageText}
         if (handle) {
           const w = await handle.createWritable(); await w.write(outBlob); await w.close();
           statusEl.textContent = `Gespeichert: ${handle.name}`;
-        } else if (isNative()) {
+        } else if (isNative() || savesByShare()) {
           statusEl.textContent = `Fertig: ${outName}`;
         } else {
           triggerDownload(outBlob, outName, before);
@@ -2360,7 +2419,7 @@ ${pageText}
       dropZone.inert = queueList.inert = false;
       setQueueRunning(false);
       refreshQueue();
-      if (mergeResult && !isNative()) downloadUrl(lastObjectUrl, mergeResult.name);
+      if (mergeResult && !isNative() && !savesByShare()) downloadUrl(lastObjectUrl, mergeResult.name);
       statusEl.textContent = message;
     }
 
@@ -2542,8 +2601,8 @@ ${pageText}
       if (isNative()) return await nativeSaveAs(zip, name);
       if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
       lastObjectUrl = URL.createObjectURL(zip);
-      downloadUrl(lastObjectUrl, name);
-      statusEl.textContent = `Download gestartet: ${name}`;
+      statusEl.textContent = `ZIP fertig: ${name}`;
+      await shareOrDownload(zip, name);
     }));
 
     folderBtn.addEventListener("click", () => exportQueue(async () => {

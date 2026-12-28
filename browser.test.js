@@ -16,7 +16,7 @@ const executablePath = [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', '/
 const opts = { skip: !executablePath && !process.env.CI && 'Chrome nicht gefunden (CHROME_PATH setzen)', timeout: 60000 };
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json',
-  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf' };
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.ttf': 'font/ttf', '.wasm': 'application/wasm' };
 let server, foreign, foreignHits = 0, base, browser, context, page, problems, requests;
 
 before(async () => {
@@ -384,6 +384,25 @@ test('Chrome: startet und konvertiert komplett offline, ohne fremde Server', opt
   const docx = await convert('a.txt', 'Wort', 'docx');
   assert.match((await convert('a.docx', docx, 'md')).toString(), /Wort/);        // braucht JSZip, mammoth, turndown
   assert.deepEqual(requests.filter(u => /^https?:/.test(u) && !u.startsWith(base)), []);
+  assert.deepEqual(problems, []);
+});
+
+test('Chrome: WEBP-Ersatz für Safari liefert echte Bilder, auch offline', opts, async () => {
+  const png = await picture();
+  await page.evaluate(() => navigator.serviceWorker.ready);
+  await context.setOffline(true);
+  await page.addInitScript(() => { // wie Safari: PNG statt WEBP
+    const toBlob = HTMLCanvasElement.prototype.toBlob;
+    HTMLCanvasElement.prototype.toBlob = function (cb, type, q) { return toBlob.call(this, cb, type === 'image/webp' ? 'image/png' : type, q); };
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.pdfjsLib);
+  const webp = await convert('bild.png', png, 'webp');
+  assert.equal(webp.toString('latin1', 8, 12), 'WEBP');
+  const r = await decode(webp, 'image/webp');
+  assert.deepEqual([r.w, r.h], [40, 20]);
+  near(r.px[0], RED, 'links');
+  assert.equal(r.px[1][3], 0, 'rechts muss durchsichtig bleiben');
   assert.deepEqual(problems, []);
 });
 

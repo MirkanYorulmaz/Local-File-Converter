@@ -1,14 +1,15 @@
-const CACHE = "local-file-converter-v5";
+const PREFIX = "local-file-converter-", CACHE = PREFIX + "v6";
 const ASSETS = ["./", "./index.html", "./manifest.json", "./icon.svg", "./icon-192.png", "./icon-512.png", "./icon-maskable-512.png",
   "./lib/pdf-lib.min.js", "./lib/fontkit.umd.min.js", "./lib/pdf.min.mjs", "./lib/pdf.worker.min.mjs",
-  "./lib/mammoth.browser.min.js", "./lib/jszip.min.js", "./lib/marked.min.js", "./lib/turndown.js", "./lib/purify.min.js", "./lib/mediabunny.min.js", "./lib/DejaVuSans.ttf"];
+  "./lib/mammoth.browser.min.js", "./lib/jszip.min.js", "./lib/marked.min.js", "./lib/turndown.js", "./lib/purify.min.js", "./lib/mediabunny.min.js", "./lib/webp/worker.js", "./lib/webp/webp_enc_simd.js", "./lib/webp/webp_enc_simd.wasm", "./lib/DejaVuSans.ttf"];
 
 self.addEventListener("install", e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ASSETS)));
   self.skipWaiting();
 });
 self.addEventListener("activate", e => {
-  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))));
+  // Auf GitHub Pages teilen sich alle Projekte eines Kontos den Speicher, deshalb nur eigene Caches löschen
+  e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith(PREFIX) && k !== CACHE).map(k => caches.delete(k)))));
   self.clients.claim();
 });
 // Netzwerk zuerst (Updates kommen an), offline aus dem Cache
