@@ -420,3 +420,23 @@ test('Chrome: PDF → Bild läuft weiter, wenn die App nicht sichtbar ist', opts
   await page.waitForFunction(() => /2 von 2 Dateien fertig/.test(document.getElementById('resultTitle').textContent));
   assert.deepEqual(problems, []);
 });
+
+test('Chrome: lange Dateinamen und breite Tabellen machen die Seite am Handy nicht breiter', opts, async () => {
+  const phone = await browser.newContext({ viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true });
+  try {
+    page = await phone.newPage();
+    await page.goto(base);
+    await page.waitForFunction(() => window.pdfjsLib);
+    const width = () => page.evaluate(() => document.documentElement.scrollWidth);
+    const row = Array(20).fill('Spaltenname').join(',');
+    for (const name of [`${'IMG_2026'.repeat(12)}.csv`, 'tabelle.csv']) {
+      await pick(name, `${row}\n${row}`);
+      assert.equal(await width(), 360, name);
+      await page.click('#convertBtn');
+      await page.waitForFunction(() => document.getElementById('resultBox').style.display === 'block');
+      assert.equal(await width(), 360, `${name} nach dem Konvertieren`);
+    }
+  } finally {
+    await phone.close();
+  }
+});
