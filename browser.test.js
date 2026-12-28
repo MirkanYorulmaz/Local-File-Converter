@@ -333,3 +333,37 @@ test('Chrome: startet und konvertiert komplett offline, ohne fremde Server', opt
   assert.deepEqual(requests.filter(u => /^https?:/.test(u) && !u.startsWith(base)), []);
   assert.deepEqual(problems, []);
 });
+
+test('Chrome: Warteschlange mit mehreren Dateien und ZIP', opts, async () => {
+  const png = await picture();
+  await page.setInputFiles('#fileInput', [
+    { name: 'eins.png', mimeType: '', buffer: png }, { name: 'zwei.png', mimeType: '', buffer: png },
+    { name: 'text.txt', mimeType: '', buffer: Buffer.from('Hallo') }]);
+  await page.waitForFunction(() => document.querySelectorAll('.queue-item').length === 3);
+  await page.selectOption('#targetFormat', 'jpg');
+  await page.click('#convertBtn');
+  await page.waitForSelector('#zipBtn');
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#zipBtn')]);
+  assert.equal(download.suggestedFilename(), 'konvertiert.zip');
+  const zip = await JSZip.loadAsync(fs.readFileSync(await download.path()), { checkCRC32: true });
+  assert.deepEqual(Object.keys(zip.files), ['eins.jpg', 'zwei.jpg']);
+  near((await decode(await zip.file('zwei.jpg').async('nodebuffer'), 'image/jpeg')).px[0], RED, 'jpg');
+  assert.match(await page.textContent('#queueList'), /text\.txt.*Übersprungen/);
+  assert.deepEqual(problems, []);
+});
+
+test('Chrome: PDF → Bild läuft weiter, wenn die App nicht sichtbar ist', opts, async () => {
+  const pdf = await convert('a.txt', 'Hallo Hintergrund', 'pdf');
+  await page.addInitScript(() => {
+    window.requestAnimationFrame = () => 0; // ein unsichtbarer Tab bekommt keine Frames
+    Object.defineProperty(document, 'hidden', { get: () => true });
+  });
+  await page.reload();
+  await page.waitForFunction(() => window.pdfjsLib);
+  await page.setInputFiles('#fileInput', ['a.pdf', 'b.pdf'].map(name => ({ name, mimeType: '', buffer: pdf })));
+  await page.waitForFunction(() => document.querySelectorAll('.queue-item').length === 2);
+  await page.selectOption('#targetFormat', 'png');
+  await page.click('#convertBtn');
+  await page.waitForFunction(() => /2 von 2 Dateien fertig/.test(document.getElementById('resultTitle').textContent));
+  assert.deepEqual(problems, []);
+});

@@ -37,6 +37,15 @@ Das Zielformat „Komprimieren“ verkleinert Dateien per Regler von 0 bis 99 %.
 
 Textformate (TXT, HTML, MD, JSON, CSV) lassen sich nur verlustfrei als ZIP komprimieren. `lib/` überwacht Dependabot nicht, Updates bitte von Hand prüfen.
 
+## Mehrere Dateien
+Ab zwei Dateien entsteht eine Warteschlange (`runQueue` in `index.html`). Sie arbeitet eine Datei nach der anderen ab. Was das Zielformat nicht kann, wird übersprungen, Fehler stoppen den Rest nicht. Während des Laufs hinzugefügte Dateien kommen mit dran. Danach gibt es drei Wege:
+
+- **Alle als ZIP:** `buildZip` schreibt das ZIP selbst, weil JSZip alle Dateien gleichzeitig im Arbeitsspeicher hält. Grenze: 4 GB.
+- **Alle einzeln in einen Ordner:** `showDirectoryPicker` im Browser, `SaveAsPlugin.java` in der App. Vorhandene Dateien werden nicht überschrieben. Browser ohne Ordnerauswahl laden die Dateien einzeln herunter.
+- **Alle teilen**, wenn das Gerät es kann.
+
+**Im Hintergrund (nur Android-App):** `WorkService.java` hält die App mit einem Vordergrunddienst (`dataSync`) samt Benachrichtigung wach, auch minimiert oder bei ausgeschaltetem Bildschirm. Android erlaubt das höchstens 6 Stunden am Stück, danach geht es beim Öffnen der App weiter. Wird die App weggewischt, ist die Warteschlange weg. `install.js` trägt Dienst und Rechte ins Manifest ein. Im Browser muss die Seite geöffnet bleiben.
+
 ## Vorschau
 Vor dem Konvertieren erscheint die Quelldatei, danach das Ergebnis (`showPreview` in `index.html`). Dateiinhalte sind nicht vertrauenswürdig: HTML und DOCX laufen in einem `iframe` mit leerer `sandbox`, alles andere wird als Text, Tabelle, Bild oder Canvas eingefügt. Große Dateien werden nur angeschnitten. „Zurück“ schließt in der App zuerst die Großansicht (`android-src/MainActivity.java`).
 
@@ -47,7 +56,7 @@ npm test         # alle Tests (node --test)
 npm run cov      # Tests + Coverage, schlägt unter 95 % fehl
 ```
 - `harness.js` lädt `index.html` in jsdom und ersetzt Canvas, Image, Blob-URLs, pdf.js, Downloads, Teilen und den Dateidialog. Die echten Bibliotheken aus `lib/` (pdf-lib, JSZip, mammoth, marked, turndown, fontkit) laufen echt.
-- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `compress` (Komprimieren), `project` (Offline-Dateien, Manifest, Service Worker, App-Paket, Matrix aller Konvertierungen), `browser` (echter Chrome).
+- Testdateien: `pure` (Helfer), `detect` (Formaterkennung, Auswahl, Drag & Drop), `text` (Text/Markdown/HTML/CSV/JSON/DOCX/PDF), `image` (Bild-Konvertierungen, BMP/ICO-Header), `pdf`, `ui` (Download, Teilen, Speichern unter), `preview` (Vorschau vorher/nachher, Großansicht), `compress` (Komprimieren), `queue` (mehrere Dateien), `project` (Offline-Dateien, Manifest, Service Worker, App-Paket, Matrix aller Konvertierungen), `browser` (echter Chrome).
 - `browser.test.js` startet einen installierten Chrome und prüft, was `harness.js` nur nachbildet: Bildausgabe, pdf.js, CSP, Offline-Betrieb, Downloads und Komprimieren samt Video. Ohne Chrome werden diese Tests lokal übersprungen, in der CI schlagen sie fehl. Anderer Pfad: `CHROME_PATH=...`. Sie zählen nicht zur Coverage.
 - CI: `.github/workflows/tests.yml` läuft bei jedem Push.
 - Nicht automatisch getestet: echtes Aussehen, Touch-Gesten, die Android-WebView und der Android-Code – das bitte von Hand auf dem Handy prüfen.

@@ -316,7 +316,7 @@ test('Video: jedes Format wird MP4, mit Fortschritt und Abbrechen-Knopf', async 
     assert.equal(blob.type, 'video/mp4');
   }
   assert.equal(v.scripts.length, 1); // nur einmal geladen
-  assert.equal(v.progress, 'Video wird komprimiert: 34 % (App geöffnet lassen)');
+  assert.equal(v.progress, 'Video wird komprimiert: 34 % (Seite geöffnet lassen)');
   assert.equal(v.cancelShown, 'block');
   assert.equal(h.el('cancelBtn').style.display, 'none');
   assert.equal(v.disposed, 4);

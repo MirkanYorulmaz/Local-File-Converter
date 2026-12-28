@@ -219,6 +219,34 @@
       color: var(--accent);
       min-height: 1.3em;
     }
+    .queue-list { list-style: none; margin: 12px 0 0; padding: 0; max-height: 420px; overflow-y: auto; }
+    .queue-list:empty { display: none; }
+    .queue-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    .queue-item button { width: auto; margin: 0; padding: 8px 12px; }
+    .queue-item .queue-open {
+      flex: 1;
+      min-width: 0;
+      padding: 4px 0;
+      border: none;
+      background: none;
+      color: var(--text);
+      font-weight: 600;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .queue-item .queue-open:hover:not(:disabled) { background: none; color: var(--accent); }
+    .queue-open div { color: var(--muted); font-weight: 400; margin-top: 2px; }
+    .queue-open .done { color: var(--success); }
+    .queue-open .running { color: var(--accent); }
+    .queue-open .error, .queue-open .skipped { color: #fbbf24; }
     .result-box {
       display: none;
       margin-top: 14px;
@@ -261,16 +289,20 @@
     <div class="grid">
       <!-- Links: Datei laden & Format erkennen -->
       <div class="panel">
-        <div class="panel-title">1. Quelldatei wählen</div>
+        <div class="panel-title">1. Dateien wählen</div>
         <label class="upload-box" id="dropZone" for="fileInput">
-          <strong>Datei aus Handy-Ordner wählen</strong>
+          <strong id="dropTitle">Eine oder mehrere Dateien wählen</strong>
           <div style="font-size:0.82rem;margin-top:6px;">
             PNG, JPG, WEBP, BMP, GIF, SVG, MP4, MOV, WEBM, MKV, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)
           </div>
         </label>
-        <input id="fileInput" type="file" />
+        <input id="fileInput" type="file" multiple />
 
         <div class="meta" id="fileInfo">Noch keine Datei geladen.</div>
+        <ul class="queue-list" id="queueList" aria-label="Warteschlange"></ul>
+        <button id="addBtn" class="secondary" type="button" style="display:none;">Weitere Dateien hinzufügen</button>
+        <button id="clearBtn" class="secondary" type="button" style="display:none;">Liste leeren</button>
+        <input id="addInput" type="file" multiple tabindex="-1" aria-hidden="true" />
         <div class="preview-box" id="previewBox"></div>
       </div>
 
@@ -316,6 +348,8 @@
           <div class="preview-box" id="resultPreview"></div>
           <a id="directDownloadLink" class="btn-link" href="#" download>Datei öffnen / speichern</a>
           <button id="resultSaveAsBtn" class="secondary" type="button">Speicherort wählen...</button>
+          <button id="zipBtn" type="button" style="display:none;">Alle als ZIP speichern</button>
+          <button id="folderBtn" type="button" style="display:none;">Alle einzeln in Ordner speichern</button>
           <button id="shareBtn" class="secondary" type="button" style="display:none;">Teilen</button>
         </div>
 
@@ -424,6 +458,13 @@
     const directDownloadLink = document.getElementById("directDownloadLink");
     const resultSaveAsBtn = document.getElementById("resultSaveAsBtn");
     const shareBtn = document.getElementById("shareBtn");
+    const dropTitle = document.getElementById("dropTitle");
+    const queueList = document.getElementById("queueList");
+    const addBtn = document.getElementById("addBtn");
+    const addInput = document.getElementById("addInput");
+    const clearBtn = document.getElementById("clearBtn");
+    const zipBtn = document.getElementById("zipBtn");
+    const folderBtn = document.getElementById("folderBtn");
 
     let currentFile = null;
     let detectedFormat = null;
@@ -433,21 +474,34 @@
     let forceExt = null;
     let resultNote = ""; // Hinweis, der nach der Fertig-Meldung erscheint
 
+    // Warteschlange: ab zwei Dateien, currentFile ist dann null
+    let queue = []; // { file, fmt, state: waiting|running|done|skipped|error, note, blob, name, row }
+    let queueMode = false, queueRunning = false, queueStop = false;
+    let singleRun = null; // laufende Konvertierung einer einzelnen Datei
+
     qualityRange.addEventListener("input", () => {
       qualityVal.textContent = `${qualityRange.value} %`;
     });
 
     function updateCompressInfo() {
       compressVal.textContent = `${compressRange.value} %`;
-      if (currentFile) compressGoal.textContent = `Ziel: etwa ${formatSize(Math.round(currentFile.size * (1 - compressRange.value / 100)))} statt ${formatSize(currentFile.size)}`;
+      const files = queueMode ? queue.filter(i => COMPRESS_EXT[i.fmt]).map(i => i.file) : currentFile ? [currentFile] : [];
+      const size = files.reduce((sum, f) => sum + f.size, 0);
+      if (size) compressGoal.textContent = `Ziel: etwa ${formatSize(Math.round(size * (1 - compressRange.value / 100)))} statt ${formatSize(size)}`;
     }
     compressRange.addEventListener("input", updateCompressInfo);
-    cancelBtn.addEventListener("click", () => activeVideo?.cancel());
+    cancelBtn.addEventListener("click", () => {
+      if (queueRunning) {
+        queueStop = true;
+        statusEl.textContent = "Wird abgebrochen ...";
+      }
+      activeVideo?.cancel();
+    });
 
     targetSelect.addEventListener("change", () => {
       const t = targetSelect.value;
       compressRow.style.display = t === "compress" ? "flex" : "none";
-      svgWarning.style.display = detectedFormat === "svg" ? "block" : "none";
+      svgWarning.style.display = (queueMode ? queue.some(i => i.fmt === "svg") : detectedFormat === "svg") ? "block" : "none";
       updateCompressInfo();
       updateSaveButtons();
       qualityRow.style.display = (t === "jpg" || t === "webp") ? "flex" : "none";
@@ -473,8 +527,12 @@
       return TARGET_MAP[ext] ? ext : (ext || "unbekannt");
     }
 
-    function populateTargets(fmt) {
-      const targets = TARGET_MAP[fmt] || [];
+    // Bei mehreren Dateien stehen alle Formate zur Wahl, die mindestens eine davon kann, die häufigsten zuerst
+    function populateTargets(...fmts) {
+      const counts = new Map();
+      for (const f of fmts) for (const t of TARGET_MAP[f] || []) counts.set(t, (counts.get(t) || 0) + 1);
+      const targets = [...counts.keys()].sort((a, b) => counts.get(b) - counts.get(a));
+      const previous = queueMode ? targetSelect.value : "";
       targetSelect.innerHTML = "";
       if (!targets.length) {
         targetSelect.innerHTML = `<option value="">Keine Zielformate hinterlegt</option>`;
@@ -485,16 +543,18 @@
         compressRow.style.display = "none";
         return;
       }
+      const same = new Set(fmts).size === 1 ? fmts[0] : null;
       for (const t of targets) {
         const opt = document.createElement("option");
         opt.value = t;
         opt.textContent = t !== "compress" ? FORMAT_LABELS[t]
-          : COMPRESS_EXT[fmt] === fmt ? `Komprimieren (bleibt ${fmt.toUpperCase()})` : `Komprimieren (als ${COMPRESS_EXT[fmt].toUpperCase()})`;
+          : !same ? "Komprimieren"
+          : COMPRESS_EXT[same] === same ? `Komprimieren (bleibt ${same.toUpperCase()})` : `Komprimieren (als ${COMPRESS_EXT[same].toUpperCase()})`;
+        if (counts.get(t) < fmts.length) opt.textContent += ` – ${counts.get(t)} von ${fmts.length} Dateien`;
         targetSelect.appendChild(opt);
       }
-      targetSelect.disabled = false;
-      convertBtn.disabled = false;
-      saveAsBtn.disabled = false;
+      if (counts.has(previous)) targetSelect.value = previous;
+      targetSelect.disabled = convertBtn.disabled = saveAsBtn.disabled = queueRunning;
       targetSelect.dispatchEvent(new Event("change"));
     }
 
@@ -525,9 +585,22 @@
 
       showPreview(previewBox, "Vorher", file, detectedFormat);
       populateTargets(detectedFormat);
+      addBtn.style.display = "block";
     }
 
-    fileInput.addEventListener("change", (e) => handleSelectedFile(e.target.files?.[0]));
+    // Eine einzelne Datei läuft wie bisher, mehrere oder zusätzliche kommen in die Warteschlange
+    function handleFiles(files, add = false) {
+      files = [...files];
+      if (!files.length) return;
+      if (queueMode || files.length > 1 || (add && currentFile)) return addToQueue(files, add);
+      return handleSelectedFile(files[0]);
+    }
+    for (const input of [fileInput, addInput]) input.addEventListener("change", () => {
+      const files = [...input.files];
+      input.value = ""; // sonst meldet der Browser dieselbe Auswahl kein zweites Mal
+      handleFiles(files, input === addInput);
+    });
+    addBtn.addEventListener("click", () => addInput.click());
 
     dropZone.addEventListener("dragover", (e) => {
       e.preventDefault();
@@ -538,7 +611,7 @@
       e.preventDefault();
       dropZone.classList.remove("dragover");
       if (e.dataTransfer.files?.length) {
-        handleSelectedFile(e.dataTransfer.files[0]);
+        handleFiles(e.dataTransfer.files);
       }
     });
 
@@ -1507,7 +1580,7 @@ ${pageText}
         });
         // Nie stillschweigend Bild oder Ton weglassen
         if (!conversion.isValid || conversion.discardedTracks.length) throw new Error("Dieses Gerät kann das Videoformat nicht verarbeiten.");
-        conversion.onProgress = p => { statusEl.textContent = `Video wird komprimiert: ${Math.floor(p * 100)} % (App geöffnet lassen)`; };
+        conversion.onProgress = p => { statusEl.textContent = `Video wird komprimiert: ${Math.floor(p * 100)} %${keepOpenHint()}`; };
         check();
         await conversion.execute();
         return new Blob([output.target.buffer], { type: MIME_TYPES.mp4 });
@@ -1516,7 +1589,7 @@ ${pageText}
         throw err;
       } finally {
         input?.dispose();
-        if (activeVideo === job) { activeVideo = null; cancelBtn.style.display = "none"; }
+        if (activeVideo === job) { activeVideo = null; if (!queueRunning) cancelBtn.style.display = "none"; }
       }
     }
 
@@ -1539,26 +1612,25 @@ ${pageText}
       return out;
     }
 
-    async function buildOutputBlob(target) {
-      const src = detectedFormat;
+    async function buildOutputBlob(target, file = currentFile, src = detectedFormat) {
       const quality = Number(qualityRange.value) / 100;
 
-      if (target === "compress") return await compressFile(currentFile, src, Number(compressRange.value));
+      if (target === "compress") return await compressFile(file, src, Number(compressRange.value));
 
       if (target === "zip") {
         const zip = new JSZip();
-        zip.file(currentFile.name, await currentFile.arrayBuffer());
+        zip.file(file.name, await file.arrayBuffer());
         return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.zip, compression: "DEFLATE", compressionOptions: { level: 9 } });
       }
 
       if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(src)) {
         if (src === "svg" && target === "txt") {
-          return new Blob([await currentFile.text()], { type: "text/plain;charset=utf-8" });
+          return new Blob([await file.text()], { type: "text/plain;charset=utf-8" });
         }
-        if (target === "pdf") return await imageToPdfBlob(currentFile);
-        if (target === "docx") return await imageToDocxBlob(currentFile);
+        if (target === "pdf") return await imageToPdfBlob(file);
+        if (target === "docx") return await imageToDocxBlob(file);
 
-        const canvas = await imageToCanvas(currentFile, null, (target === "jpg" || target === "bmp") ? "#fff" : null);
+        const canvas = await imageToCanvas(file, null, (target === "jpg" || target === "bmp") ? "#fff" : null);
         if (target === "bmp") return canvasToBmpBlob(canvas);
         if (target === "ico") return await canvasToIcoBlob(canvas);
         if (target === "svg") return await canvasToSvgBlob(canvas);
@@ -1572,8 +1644,8 @@ ${pageText}
 
       if (src === "pdf") {
         if (target === "png" || target === "jpg") {
-          const pdf = await openPdf(currentFile);
-          const zip = new JSZip(), base = currentFile.name.replace(/\.[^.]+$/, "");
+          const pdf = await openPdf(file);
+          const zip = new JSZip(), base = file.name.replace(/\.[^.]+$/, "");
           const mime = target === "png" ? "image/png" : "image/jpeg";
           for (let i = 1; i <= pdf.numPages; i++) {
             statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
@@ -1588,14 +1660,14 @@ ${pageText}
           forceExt = "zip";
           return await zip.generateAsync({ type: "blob" });
         }
-        const text = await pdfToText(currentFile);
+        const text = await pdfToText(file);
         if (target === "docx") return await textToDocxBlob(text);
         if (target === "html") return new Blob([wrapHtml("<pre>" + escapeHtml(text) + "</pre>")], { type: "text/html;charset=utf-8" });
         return new Blob([text], { type: "text/plain;charset=utf-8" });
       }
 
       if (src === "docx") {
-        const ab = await currentFile.arrayBuffer();
+        const ab = await file.arrayBuffer();
         if (target === "html" || target === "md") {
           const h = (await mammoth.convertToHtml({ arrayBuffer: ab })).value;
           return target === "html"
@@ -1606,7 +1678,7 @@ ${pageText}
       }
 
       if (["txt", "md", "html", "json", "csv"].includes(src)) {
-        const raw = await readText(currentFile);
+        const raw = await readText(file);
         const T = (s, m = "text/plain") => new Blob([s], { type: m + ";charset=utf-8" });
         let html, text;
         if (src === "md") html = marked.parse(raw);
@@ -1662,8 +1734,8 @@ ${pageText}
     const EXPORT_DIR = "export", EXPORT_CHUNK = 3 * 1024 * 1024;
     const clearExports = () => window.Capacitor.Plugins.Filesystem
       .rmdir({ path: EXPORT_DIR, directory: "CACHE", recursive: true }).catch(() => {}); // Ordner fehlt noch
-    async function writeToCache(blob, filename) {
-      await clearExports();
+    async function writeToCache(blob, filename, keep = false) {
+      if (!keep) await clearExports();
       const { Filesystem } = window.Capacitor.Plugins, path = `${EXPORT_DIR}/${filename}`;
       // In Blöcken übergeben, ein ganzes Video auf einmal sprengt den Speicher.
       // Die Blockgröße ist durch 3 teilbar, damit jeder Block für sich gültiges Base64 ist.
@@ -1675,8 +1747,11 @@ ${pageText}
     // Nach dem Teilen nicht sofort löschen: Die Ziel-App liest die Datei vielleicht noch
     async function nativeShare(blob, filename) {
       const url = await writeToCache(blob, filename);
+      await openShareMenu({ title: filename, url, dialogTitle: "Datei teilen" });
+    }
+    async function openShareMenu(options) {
       try {
-        await window.Capacitor.Plugins.Share.share({ title: filename, url, dialogTitle: "Datei teilen" });
+        await window.Capacitor.Plugins.Share.share(options);
       } catch (e) {
         if (!/cancel/i.test((e && e.message) || "")) throw e;
       }
@@ -1695,21 +1770,30 @@ ${pageText}
     // Zeigt nur die Speicherwege, die auf diesem Gerät funktionieren.
     // Die Android-WebView kennt showSaveFilePicker, bricht aber immer sofort ab.
     const hasPicker = () => !isNative() && typeof window.showSaveFilePicker === "function";
+    const hasFolderPicker = () => isNative() || typeof window.showDirectoryPicker === "function";
     function updateSaveButtons() {
       const show = (el, on) => { el.style.display = on ? "block" : "none"; };
       const verb = targetSelect.value === "compress" ? "Komprimieren" : "Konvertieren";
       convertBtn.textContent = isNative() ? verb : `${verb} & Downloaden`;
-      show(saveAsBtn, hasPicker());
-      show(directDownloadLink, !isNative());
-      show(resultSaveAsBtn, isNative() || hasPicker());
+      if (queueMode) convertBtn.textContent = `Alle ${verb.toLowerCase()}`;
+      show(saveAsBtn, hasPicker() && !queueMode);
+      show(directDownloadLink, !isNative() && !queueMode);
+      show(resultSaveAsBtn, (isNative() || hasPicker()) && !queueMode);
+      show(zipBtn, queueMode);
+      show(folderBtn, queueMode);
+      folderBtn.textContent = hasFolderPicker() ? "Alle einzeln in Ordner speichern" : "Alle einzeln herunterladen";
+      shareBtn.textContent = queueMode ? "Alle teilen" : "Teilen";
     }
     updateSaveButtons();
     if (isNative()) clearExports();
 
     function triggerDownload(blob, filename, before) {
       updateResultUI(blob, filename, before);
+      downloadUrl(lastObjectUrl, filename);
+    }
+    function downloadUrl(url, filename) {
       const a = document.createElement("a");
-      a.href = lastObjectUrl;
+      a.href = url;
       a.download = filename;
       a.style.display = "none";
       document.body.appendChild(a);
@@ -1746,12 +1830,23 @@ ${pageText}
       return false;
     }
 
-    async function runConversion(useFolderPicker) {
+    // Name der Ausgabedatei. ext weicht ab, wenn die Konvertierung selbst ein ZIP liefert (PDF → Bilder).
+    function outputName(file, src, target, ext) {
+      const baseName = file.name.replace(/\.[^/.]+$/, "");
+      if (ext) return `${baseName}.${ext}`;
+      return target === "compress" ? `${baseName}_komprimiert.${COMPRESS_EXT[src]}` : `${baseName}.${target}`;
+    }
+
+    function runConversion(useFolderPicker) {
+      if (queueMode) return runQueue();
+      return singleRun = convertSingle(useFolderPicker);
+    }
+
+    async function convertSingle(useFolderPicker) {
       if (!currentFile || !detectedFormat) return;
-      const target = targetSelect.value, src = detectedFormat;
-      const baseName = currentFile.name.replace(/\.[^/.]+$/, "");
+      const file = currentFile, target = targetSelect.value, src = detectedFormat;
       const compress = target === "compress", ext = compress ? COMPRESS_EXT[src] : target;
-      let outName = `${baseName}${compress ? "_komprimiert" : ""}.${ext}`;
+      let outName = outputName(file, src, target);
       forceExt = null; resultNote = "";
       let handle = null;
       // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
@@ -1765,10 +1860,14 @@ ${pageText}
       }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
       statusEl.textContent = compress ? "Wird komprimiert..." : "Wird konvertiert...";
-      const before = compress ? currentFile.size : 0;
+      const before = compress ? file.size : 0, isVideo = VIDEO_FORMATS.includes(src);
+      let finished = false;
+      if (isVideo) await background("start", file.name);
       try {
-        const outBlob = await buildOutputBlob(target);
-        if (forceExt) outName = `${baseName}.${forceExt}`;
+        const outBlob = await buildOutputBlob(target, file, src);
+        if (queueMode) return; // die Datei steht inzwischen in der Warteschlange
+        if (forceExt) outName = outputName(file, src, target, forceExt);
+        finished = true;
         updateResultUI(outBlob, outName, before);
         showPreview(resultPreview, "Nachher", outBlob, forceExt || ext);
         if (handle) {
@@ -1782,11 +1881,318 @@ ${pageText}
         }
         if (resultNote) statusEl.textContent += `. ${resultNote}`;
       } catch (err) {
-        statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
+        if (!queueMode) statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
       } finally {
-        convertBtn.disabled = false; saveAsBtn.disabled = false;
+        if (isVideo && !queueRunning) await background("stop", document.hidden && finished && `${file.name}. Tippen zum Speichern.`);
+        convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
       }
     }
+
+    // ---- Warteschlange ----
+    const keepOpenHint = () => isNative() ? " (läuft auch minimiert weiter)" : " (Seite geöffnet lassen)";
+    const STATE_TEXT = { waiting: "Wartet", running: "Läuft ...", done: "Fertig", skipped: "Übersprungen", error: "Fehler" };
+
+    async function addToQueue(files, keepCurrent) {
+      if (!queueMode) {
+        if (keepCurrent) files = [currentFile, ...files];
+        activeVideo?.cancel();
+        queueMode = true;
+        currentFile = detectedFormat = lastOutputBlob = lastOutputName = null;
+        statusEl.textContent = "";
+        resultBox.style.display = "none";
+        clearPreview(previewBox);
+        clearPreview(resultPreview);
+        dropTitle.textContent = "Weitere Dateien hinzufügen";
+      }
+      const list = queue; // „Liste leeren“ legt eine neue an
+      const items = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file), state: "waiting", note: "" })));
+      if (list !== queue) return;
+      for (const item of items) {
+        queue.push(item);
+        item.row = el("li", "queue-item");
+        renderItem(item);
+      }
+      queueList.append(...items.map(i => i.row));
+      refreshQueue();
+    }
+
+    function renderItem(item) {
+      const open = el("button", "queue-open", item.file.name), remove = el("button", "secondary", "✕");
+      open.type = remove.type = "button";
+      open.append(el("div", "", `${item.fmt.toUpperCase()} · ${formatSize(item.file.size)}`),
+        el("div", item.state, STATE_TEXT[item.state] + (item.note ? `: ${item.note}` : "")));
+      open.addEventListener("click", () => {
+        if (item.blob) showPreview(previewBox, `Nachher: ${item.name}`, item.blob, item.name.split(".").pop().toLowerCase());
+        else showPreview(previewBox, `Vorher: ${item.file.name}`, item.file, item.fmt);
+      });
+      remove.setAttribute("aria-label", `${item.file.name} entfernen`);
+      remove.disabled = item.state === "running";
+      remove.addEventListener("click", () => {
+        queue.splice(queue.indexOf(item), 1);
+        item.row.remove();
+        if (queue.length || queueRunning) refreshQueue(); else clearQueue();
+      });
+      item.row.replaceChildren(open, remove);
+    }
+
+    const doneItems = () => queue.filter(i => i.state === "done");
+    function updateQueueInfo() {
+      const count = state => queue.filter(i => i.state === state).length;
+      fileInfo.textContent = [`${queue.length} ${queue.length === 1 ? "Datei" : "Dateien"} (${formatSize(queue.reduce((sum, i) => sum + i.file.size, 0))})`,
+        ...[["done", "fertig"], ["skipped", "übersprungen"], ["error", "mit Fehler"]].filter(([s]) => count(s)).map(([s, text]) => `${count(s)} ${text}`)].join(" · ");
+    }
+
+    function refreshQueue() {
+      updateQueueInfo();
+      addBtn.style.display = "none"; // das Auswahlfeld fügt jetzt selbst hinzu
+      clearBtn.style.display = queueRunning ? "none" : "block";
+      populateTargets(...queue.map(i => i.fmt));
+      if (!queueRunning) showQueueResult();
+    }
+
+    function clearQueue() {
+      queue = [];
+      queueMode = false;
+      queueList.replaceChildren();
+      clearPreview(previewBox);
+      resultBox.style.display = clearBtn.style.display = qualityRow.style.display = compressRow.style.display = "none";
+      statusEl.textContent = "";
+      fileInfo.textContent = "Noch keine Datei geladen.";
+      dropTitle.textContent = "Eine oder mehrere Dateien wählen";
+      targetSelect.innerHTML = `<option value="">-- Zuerst Datei laden --</option>`;
+      targetSelect.disabled = convertBtn.disabled = saveAsBtn.disabled = true;
+      updateSaveButtons();
+    }
+    clearBtn.addEventListener("click", clearQueue);
+
+    function setQueueRunning(on) {
+      queueRunning = on;
+      targetSelect.disabled = qualityRange.disabled = compressRange.disabled = convertBtn.disabled = on;
+      cancelBtn.style.display = on ? "block" : "none";
+    }
+
+    // Android-App: Ein Dienst mit Benachrichtigung lässt die Arbeit weiterlaufen, auch wenn die App minimiert ist.
+    // Browser: Das geht dort nicht, deshalb bleibt wenigstens der Bildschirm an.
+    let wakeLock = null;
+    async function background(action, text) {
+      try {
+        if (isNative()) return await window.Capacitor.Plugins.Background[action](text ? { text } : {});
+        if (action === "start") wakeLock = await navigator.wakeLock?.request("screen");
+        else if (action === "stop") { wakeLock?.release(); wakeLock = null; }
+      } catch (_) {} // nur Komfort, die Arbeit läuft auch ohne
+    }
+    // pdf.js zeichnet im Takt des Bildschirms, und der steht still, solange die App nicht sichtbar ist
+    const screenFrame = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = callback => {
+      let called = false;
+      const run = time => {
+        if (called) return;
+        called = true;
+        document.removeEventListener("visibilitychange", hidden);
+        callback(time);
+      };
+      const hidden = () => { if (document.hidden) setTimeout(() => run(performance.now())); };
+      document.addEventListener("visibilitychange", hidden);
+      hidden();
+      return screenFrame(run);
+    };
+
+    // Eine Datei nach der anderen, damit der Speicher auch bei vielen Dateien reicht.
+    // Während des Laufs hinzugefügte Dateien kommen mit dran.
+    async function runQueue() {
+      if (queueRunning) return;
+      const target = targetSelect.value;
+      if (!target) return;
+      setQueueRunning(true);
+      queueStop = false;
+      resultBox.style.display = "none";
+      clearBtn.style.display = "none";
+      await background("start", `${queue.length} Dateien`);
+      await singleRun;
+      // Fertige Dateien nur neu bearbeiten, wenn sich die Einstellungen geändert haben
+      const settings = [target, qualityRange.value, compressRange.value].join();
+      for (const item of queue) if (item.state !== "done" || item.settings !== settings) setItem(item, "waiting");
+      let item;
+      while (!queueStop && (item = queue.find(i => i.state === "waiting"))) {
+        if (!TARGET_MAP[item.fmt]?.includes(target)) {
+          setItem(item, "skipped", item.fmt === target ? `ist schon ${target.toUpperCase()}` : "dieses Ziel gibt es für das Format nicht");
+          continue;
+        }
+        setItem(item, "running");
+        statusEl.textContent = `Datei ${queue.indexOf(item) + 1} von ${queue.length}: ${item.file.name} ${keepOpenHint()}`;
+        background("update", `Datei ${queue.indexOf(item) + 1} von ${queue.length}`);
+        if (!document.hidden) await new Promise(r => setTimeout(r)); // Anzeige und „Abbrechen“ kommen zwischendurch dran
+        forceExt = null; resultNote = "";
+        try {
+          // ZIP: alle Dateien gemeinsam, gepackt wird erst beim Speichern
+          const blob = target === "zip" ? item.file : await buildOutputBlob(target, item.file, item.fmt);
+          item.name = target === "zip" ? item.file.name : outputName(item.file, item.fmt, target, forceExt);
+          item.settings = settings;
+          const size = target === "compress" ? `${formatSize(blob.size)}, ${Math.floor((1 - blob.size / item.file.size) * 100)} % kleiner` : formatSize(blob.size);
+          setItem(item, "done", resultNote ? `${size}. ${resultNote}` : size, blob);
+        } catch (err) {
+          if (queueStop && err.message === "Abgebrochen.") setItem(item, "waiting");
+          else setItem(item, "error", err.message || String(err));
+        }
+      }
+      const ready = doneItems().length;
+      await background("stop", document.hidden && !queueStop && `${ready} von ${queue.length} Dateien fertig. Tippen zum Speichern.`);
+      setQueueRunning(false);
+      if (!queue.length) return clearQueue(); // während des Laufs alles entfernt
+      refreshQueue();
+      statusEl.textContent = queueStop ? "Abgebrochen. Fertige Dateien kannst du trotzdem speichern."
+        : ready ? "Fertig. Jetzt speichern oder teilen." : "Keine Datei konnte verarbeitet werden. Gründe stehen in der Liste.";
+    }
+
+    function setItem(item, state, note = "", blob = null) {
+      Object.assign(item, { state, note, blob });
+      renderItem(item);
+      updateQueueInfo();
+    }
+
+    function showQueueResult() {
+      const done = doneItems();
+      resultBox.style.display = done.length ? "block" : "none";
+      if (!done.length) return;
+      const sum = f => done.reduce((n, i) => n + f(i), 0);
+      const size = formatSize(sum(i => i.blob.size)), before = formatSize(sum(i => i.file.size));
+      resultTitle.textContent = `${done.length} von ${queue.length} Dateien fertig (${size}${done[0].settings.startsWith("compress") ? ` statt ${before}` : ""})`;
+      shareBtn.style.display = isNative() || navigator.canShare?.({ files: resultFiles() }) ? "block" : "none";
+    }
+
+    // Gleiche Namen bekommen eine Nummer: aus a.png und a.jpg wird a.webp und a (2).webp
+    function uniqueName(name, used) {
+      const dot = name.lastIndexOf("."), cut = dot > 0 ? dot : name.length;
+      let result = name;
+      for (let n = 2; used.has(result.toLowerCase()); n++) result = `${name.slice(0, cut)} (${n})${name.slice(cut)}`;
+      used.add(result.toLowerCase());
+      return result;
+    }
+    function resultFiles(used = new Set()) {
+      return doneItems().map(i => new File([i.blob], uniqueName(i.name, used), { type: i.blob.type }));
+    }
+
+    const CRC_TABLE = Uint32Array.from({ length: 256 }, (_, n) => {
+      for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+      return n;
+    });
+    async function crc32(blob) {
+      let crc = -1;
+      for (let i = 0; i < blob.size; i += EXPORT_CHUNK)
+        for (const b of new Uint8Array(await blob.slice(i, i + EXPORT_CHUNK).arrayBuffer())) crc = CRC_TABLE[(crc ^ b) & 255] ^ (crc >>> 8);
+      return ~crc >>> 0;
+    }
+    // JSZip hält alle Dateien gleichzeitig im Arbeitsspeicher. Hier verweist das ZIP nur auf die fertigen
+    // Dateien, so passen auch viele Videos hinein.
+    async function buildZip(files, deflate, onProgress) {
+      const parts = [], central = [], now = new Date();
+      const time = now.getHours() << 11 | now.getMinutes() << 5 | now.getSeconds() >> 1;
+      const date = now.getFullYear() - 1980 << 9 | now.getMonth() + 1 << 5 | now.getDate();
+      let offset = 0;
+      const tooBig = () => { throw new Error("Zu groß für ein einzelnes ZIP (höchstens 4 GB). Speichere die Dateien einzeln."); };
+      if (files.length > 0xfffe) tooBig();
+      for (const [i, file] of files.entries()) {
+        onProgress(i);
+        if (file.size >= 0xffffffff) tooBig();
+        let data = file, method = 0;
+        if (deflate && typeof CompressionStream !== "undefined") {
+          const packed = await new Response(file.stream().pipeThrough(new CompressionStream("deflate-raw"))).blob();
+          if (packed.size < file.size) { data = packed; method = 8; }
+        }
+        const name = new TextEncoder().encode(file.name);
+        // Gemeinsamer Teil beider Köpfe: Version, UTF-8-Namen, Methode, Zeit, Prüfsumme, Größen, Namenslänge
+        const info = new DataView(new ArrayBuffer(26));
+        [20, 0x0800, method, time, date].forEach((v, n) => info.setUint16(n * 2, v, true));
+        [await crc32(file), data.size, file.size].forEach((v, n) => info.setUint32(10 + n * 4, v, true));
+        info.setUint16(22, name.length, true);
+        const rest = new DataView(new ArrayBuffer(14)); // Kommentar, Datenträger, Attribute, Position
+        rest.setUint32(10, offset, true);
+        central.push(new Uint8Array([0x50, 0x4b, 1, 2, 20, 0]), info, rest, name);
+        parts.push(new Uint8Array([0x50, 0x4b, 3, 4]), info, name, data);
+        offset += 30 + name.length + data.size;
+        if (offset >= 0xffffffff) tooBig();
+      }
+      const size = central.reduce((n, p) => n + p.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+      if (offset + size >= 0xffffffff) tooBig();
+      end.setUint32(0, 0x06054b50, true);
+      end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
+      end.setUint32(12, size, true); end.setUint32(16, offset, true);
+      return new Blob([...parts, ...central, end], { type: MIME_TYPES.zip });
+    }
+
+    // Sperrt die Liste und die Ergebnis-Knöpfe, solange gespeichert oder geteilt wird
+    async function exportQueue(action) {
+      const locked = [resultBox, convertBtn, clearBtn, queueList];
+      locked.forEach(e => { e.inert = true; });
+      try { await action(); }
+      catch (err) { statusEl.textContent = err?.name === "AbortError" ? "Speichern abgebrochen." : `Fehler: ${err.message || err}`; }
+      finally { locked.forEach(e => { e.inert = false; }); }
+    }
+
+    zipBtn.addEventListener("click", () => exportQueue(async () => {
+      const files = resultFiles(), target = doneItems()[0].settings.split(",")[0];
+      const zip = await buildZip(files, target === "zip", i => { statusEl.textContent = `ZIP wird erstellt: ${i + 1} von ${files.length}`; });
+      const name = `${{ zip: "dateien", compress: "komprimiert" }[target] || "konvertiert"}.zip`;
+      if (isNative()) return await nativeSaveAs(zip, name);
+      if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
+      lastObjectUrl = URL.createObjectURL(zip);
+      downloadUrl(lastObjectUrl, name);
+      statusEl.textContent = `Download gestartet: ${name}`;
+    }));
+
+    folderBtn.addEventListener("click", () => exportQueue(async () => {
+      let files, save;
+      if (isNative()) {
+        const { SaveAs } = window.Capacitor.Plugins;
+        const { folder } = await SaveAs.pickFolder();
+        if (!folder) { statusEl.textContent = "Speichern abgebrochen."; return; }
+        files = resultFiles();
+        save = async file => {
+          const source = await writeToCache(file, file.name);
+          const mimeType = (file.type || "application/octet-stream").split(";")[0];
+          await SaveAs.saveToFolder({ folder, source, filename: file.name, mimeType });
+        };
+      } else if (hasFolderPicker()) {
+        const dir = await window.showDirectoryPicker({ mode: "readwrite" });
+        const used = new Set(); // vorhandene Dateien nie überschreiben
+        for await (const name of dir.keys()) used.add(name.toLowerCase());
+        files = resultFiles(used);
+        save = async file => {
+          const w = await (await dir.getFileHandle(file.name, { create: true })).createWritable();
+          await w.write(file); await w.close();
+        };
+      } else {
+        files = resultFiles();
+        save = async file => {
+          const url = URL.createObjectURL(file);
+          downloadUrl(url, file.name);
+          setTimeout(() => URL.revokeObjectURL(url), 60000);
+          await new Promise(r => setTimeout(r, 300)); // sonst verschluckt der Browser Downloads
+        };
+      }
+      let saved = 0;
+      try {
+        for (const file of files) {
+          statusEl.textContent = `Wird gespeichert: ${saved + 1} von ${files.length}`;
+          await save(file);
+          saved++;
+        }
+      } catch (err) {
+        throw new Error(`${saved} von ${files.length} Dateien gespeichert, dann: ${err.message || err}`);
+      } finally {
+        if (isNative()) await clearExports();
+      }
+      statusEl.textContent = hasFolderPicker() ? `${saved} Dateien im Ordner gespeichert.` : `${saved} Downloads gestartet.`;
+    }));
+
+    const shareQueue = () => exportQueue(async () => {
+      const files = resultFiles();
+      if (!isNative()) return await navigator.share({ files }).catch(() => {});
+      await clearExports();
+      const uris = [];
+      for (const file of files) uris.push(await writeToCache(file, file.name, true));
+      await openShareMenu({ title: `${files.length} Dateien`, files: uris, dialogTitle: "Dateien teilen" });
+    });
 
     convertBtn.addEventListener("click", () => runConversion(false));
     saveAsBtn.addEventListener("click", () => runConversion(true));
@@ -1803,6 +2209,7 @@ ${pageText}
     });
 
     shareBtn.addEventListener("click", async () => {
+      if (queueMode) return shareQueue();
       if (!lastOutputBlob || !lastOutputName) return;
       if (isNative()) {
         try { await nativeShare(lastOutputBlob, lastOutputName); }

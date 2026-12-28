@@ -18,7 +18,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/** Öffnet den Android-Dialog „Speichern unter“ und kopiert eine Datei aus dem App-Cache dorthin. */
+/** Speichert Dateien aus dem App-Cache über die Android-Dialoge „Speichern unter“ und „Ordner auswählen“. */
 @CapacitorPlugin(name = "SaveAs")
 public class SaveAsPlugin extends Plugin {
 
@@ -56,6 +56,52 @@ public class SaveAsPlugin extends Plugin {
                 finish(call, true);
             } catch (Exception e) {
                 deleteIncomplete(target);
+                call.reject("Datei konnte nicht gespeichert werden.", e);
+            }
+        });
+    }
+
+    /** Der Nutzer wählt einen Ordner, die Antwort ist leer, wenn er abbricht. */
+    @PluginMethod
+    public void pickFolder(PluginCall call) {
+        try {
+            startActivityForResult(call, new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "folderResult");
+        } catch (ActivityNotFoundException e) {
+            call.reject("Auf diesem Gerät gibt es keine Ordnerauswahl.");
+        }
+    }
+
+    @ActivityCallback
+    private void folderResult(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Uri folder = result.getData() == null ? null : result.getData().getData();
+        JSObject answer = new JSObject();
+        if (result.getResultCode() == Activity.RESULT_OK && folder != null) answer.put("folder", folder.toString());
+        call.resolve(answer);
+    }
+
+    /** Legt eine Datei im gewählten Ordner an. Gibt es den Namen schon, hängt Android eine Nummer an. */
+    @PluginMethod
+    public void saveToFolder(PluginCall call) {
+        String folder = call.getString("folder");
+        String source = call.getString("source");
+        String filename = call.getString("filename");
+        if (folder == null || source == null || filename == null) {
+            call.reject("Datei fehlt.");
+            return;
+        }
+        execute(() -> {
+            Uri target = null;
+            try {
+                Uri tree = Uri.parse(folder);
+                Uri parent = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+                String mimeType = call.getString("mimeType", "application/octet-stream");
+                target = DocumentsContract.createDocument(getContext().getContentResolver(), parent, mimeType, filename);
+                if (target == null) throw new IOException("Datei konnte nicht angelegt werden");
+                copy(Uri.parse(source).getPath(), target);
+                call.resolve();
+            } catch (Exception e) {
+                if (target != null) deleteIncomplete(target);
                 call.reject("Datei konnte nicht gespeichert werden.", e);
             }
         });
