@@ -278,9 +278,8 @@ test('Chrome: PDF und DOCX komprimieren verkleinert die Bilder, Text bleibt lesb
   near((await decode(Buffer.from(html.match(/data:image\/jpeg;base64,([^"]+)/)[1], 'base64'), 'image/jpeg', [[0.15, 0.2]])).px[0], RED, 'DOCX');
 });
 
-test('Chrome: Video mit Ton komprimieren, Vorschau spielt ab', opts, async () => {
-  // Zwei Sekunden Video mit Ton im Browser erzeugen
-  const src = Buffer.from(await page.evaluate(async () => {
+// Zwei Sekunden Video mit Ton im Browser erzeugen, links oben ist es rot
+const film = async () => Buffer.from(await page.evaluate(async () => {
     const M = await loadMediabunny();
     const c = document.createElement('canvas'); c.width = 640; c.height = 360;
     const x = c.getContext('2d'), out = new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
@@ -299,6 +298,9 @@ test('Chrome: Video mit Ton komprimieren, Vorschau spielt ab', opts, async () =>
     await out.finalize();
     return toBase64(new Uint8Array(out.target.buffer));
   }), 'base64');
+
+test('Chrome: Video mit Ton komprimieren, Vorschau spielt ab', opts, async () => {
+  const src = await film();
   const small = await compress('film.mp4', src, 70);
   assert.ok(small.length <= src.length * 0.45, `${small.length} von ${src.length}`); // Kodierer treffen kurze Videos nur ungefähr
   const info = await page.evaluate(async b64 => {
@@ -318,6 +320,57 @@ test('Chrome: Video mit Ton komprimieren, Vorschau spielt ab', opts, async () =>
   }, small.toString('base64'));
   assert.deepEqual({ ...info, px: 0 }, { codec: 'avc', sound: true, seconds: 2, ratio: '1.8', px: 0 });
   assert.ok(info.px[0] > 200 && info.px[1] < 50 && info.px[2] < 50, `Farbe ${info.px}`);
+  assert.deepEqual(problems, []);
+});
+
+test('Chrome: Video in andere Formate umwandeln und nur den Ton speichern', opts, async () => {
+  const src = await film();
+  await pick('film.mp4', src);
+  for (const [target, format, video] of [['mov', 'QuickTime', 'avc'], ['mkv', 'Matroska', 'avc'], ['webm', 'WebM', /^vp|av1/], ['m4a', 'MP4', null], ['wav', 'WAVE', null]]) {
+    const out = await build(target);
+    const info = await page.evaluate(async b64 => {
+      const M = await loadMediabunny();
+      const input = new M.Input({ source: new M.BlobSource(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))])), formats: M.ALL_FORMATS });
+      const track = await input.getPrimaryVideoTrack();
+      return { format: (await input.getFormat()).name, video: track && await track.getCodec(), sound: !!await input.getPrimaryAudioTrack(), seconds: Math.round(await input.computeDuration()) };
+    }, out.toString('base64'));
+    assert.match(info.format, new RegExp(format, 'i'), target);
+    if (video) assert.match(info.video, new RegExp(video)); else assert.equal(info.video, null, target);
+    assert.deepEqual([info.sound, info.seconds], [true, 2], target);
+  }
+  assert.deepEqual(problems, []);
+});
+
+test('Chrome: Reiter „Zusammenschneiden“ macht aus Bildern und PDFs eine Datei', opts, async () => {
+  const png = await picture();
+  await pick('bild.png', png);
+  const pdf = await build('pdf');
+  await page.click('#tabMerge');
+  await page.waitForSelector('.queue-item');
+  await page.setInputFiles('#fileInput', [{ name: 'zwei.pdf', mimeType: '', buffer: pdf }, { name: 'drei.png', mimeType: '', buffer: png }]);
+  await page.waitForFunction(() => document.querySelectorAll('.queue-item').length === 3);
+  const run = async (target, name) => {
+    await page.selectOption('#targetFormat', target);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.click('#convertBtn')]);
+    assert.equal(download.suggestedFilename(), name);
+    return fs.readFileSync(await download.path());
+  };
+  const merged = await run('pdf', 'bild_zusammen.pdf');
+  const { PDFDocument } = require('./lib/pdf-lib.min.js');
+  assert.equal((await PDFDocument.load(merged)).getPageCount(), 3);
+  // Die übernommene PDF-Seite muss ihren Inhalt behalten
+  const px = await page.evaluate(async b64 => {
+    const pdf = await openPdf(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))])), p = await pdf.getPage(2), viewport = p.getViewport({ scale: 1 });
+    const c = document.createElement('canvas'); c.width = viewport.width; c.height = viewport.height;
+    await p.render({ canvasContext: c.getContext('2d'), viewport }).promise;
+    return [...c.getContext('2d').getImageData(c.width / 4, c.height / 2, 1, 1).data];
+  }, merged.toString('base64'));
+  near(px, RED, 'Seite 2');
+
+  await page.click('[aria-label="zwei.pdf entfernen"]');
+  const r = await decode(await run('png', 'bild_zusammen.png'), 'image/png', [[0.25, 0.25], [0.25, 0.75], [0.75, 0.75]]);
+  assert.deepEqual([r.w, r.h], [40, 40]);
+  near(r.px[0], RED, 'oben'); near(r.px[1], RED, 'unten'); assert.equal(r.px[2][3], 0);
   assert.deepEqual(problems, []);
 });
 

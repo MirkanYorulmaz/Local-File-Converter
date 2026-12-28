@@ -144,18 +144,19 @@ afterEach(() => h.finish());
 test('Jedes Zielformat hat Bezeichnung und MIME-Typ', () => {
   const map = h.plain(h.get('TARGET_MAP')), labels = h.get('FORMAT_LABELS'), mimes = h.get('MIME_TYPES');
   const ext = h.get('COMPRESS_EXT');
-  for (const [src, targets] of Object.entries(map)) for (const t of targets) {
-    if (t === 'compress') assert.ok(mimes[ext[src]] && labels[ext[src]], `${src} komprimieren: Label/MIME fehlt`);
-    else assert.ok(labels[t] && mimes[t], `${src} → ${t}: Label/MIME fehlt`);
-  }
+  const known = (t, src) => assert.ok(labels[t] && mimes[t], `${src} → ${t}: Label/MIME fehlt`);
+  for (const [src, targets] of Object.entries(map)) targets.forEach(t => known(t, src));
+  for (const [src, t] of Object.entries(h.plain(ext))) known(t, src);
+  for (const [src, targets] of Object.entries(h.plain(h.get('MERGE_MAP')))) targets.forEach(t => known(t, src));
 });
 test('Konvertierungsmatrix: jede angebotene Konvertierung liefert eine Datei', async () => {
   const map = h.plain(h.get('TARGET_MAP'));
   let n = 0;
-  for (const [src, targets] of Object.entries(map)) for (const t of targets.filter(x => x !== 'compress')) { // siehe compress.test.js
+  const videos = h.plain(h.get('VIDEO_FORMATS')); // siehe video.test.js
+  for (const [src, targets] of Object.entries(map)) for (const t of videos.includes(src) ? [] : targets) {
     const b = await h.convert(await h.sample(src), t);
     assert.ok(b && b.size > 0, `${src} → ${t} liefert nichts`);
     n++;
   }
-  assert.ok(n >= 60, 'erwartet ≥ 60 Konvertierungen, gefunden ' + n);
+  assert.ok(n >= 45, 'erwartet ≥ 45 Konvertierungen, gefunden ' + n);
 });

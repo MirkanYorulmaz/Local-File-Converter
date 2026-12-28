@@ -17,8 +17,8 @@ const status = () => h.el('status').textContent;
 test('Regler zeigt Prozent und Zielgröße und erscheint nur beim Komprimieren', async () => {
   await h.pick(h.file(pad(JPEG, 10240), 'foto.jpg'));
   assert.equal(h.el('compressRow').style.display, 'none');
-  h.el('targetFormat').value = 'compress';
-  h.el('targetFormat').dispatchEvent(new h.win.Event('change'));
+  await h.win.switchMode('compress');
+  assert.equal(h.el('targetFormat').value, 'compress');
   assert.equal(h.el('compressRow').style.display, 'flex');
   assert.equal(h.el('qualityRow').style.display, 'none');
   assert.match(h.el('convertBtn').textContent, /^Komprimieren/);
@@ -30,6 +30,7 @@ test('Regler zeigt Prozent und Zielgröße und erscheint nur beim Komprimieren',
   assert.equal(h.el('compressRow').style.display, 'none');
 });
 test('Auswahl nennt das Format nach dem Komprimieren', async () => {
+  await h.win.switchMode('compress');
   const label = async kind => { await h.pick(await h.sample(kind)); return [...h.el('targetFormat').options].find(o => o.value === 'compress')?.textContent; };
   assert.equal(await label('jpg'), 'Komprimieren (bleibt JPG)');
   assert.equal(await label('png'), 'Komprimieren (als WEBP)');
@@ -228,7 +229,7 @@ test('SVG: Kommentare und Leerraum weg, Pfade gerundet, Text unverändert', asyn
 });
 test('SVG: Warnung vor Skripten beim Komprimieren, deutlicher bei echten Funden', async () => {
   const pad = '<!-- ' + 'x'.repeat(200) + ' -->', svg = inner => h.file(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${pad}${inner}</svg>`, 'a.svg');
-  const choose = async (file, target) => { await h.pick(file); h.el('targetFormat').value = target; h.el('targetFormat').dispatchEvent(new h.win.Event('change')); };
+  const choose = async (file, target) => { await h.pick(file); await h.tab(target); h.el('targetFormat').value = target; h.el('targetFormat').dispatchEvent(new h.win.Event('change')); };
   const shown = id => h.el(id).style.display !== 'none';
   await choose(svg('<g/>'), 'compress');
   assert.ok(shown('compressRow') && shown('svgWarning'));
@@ -277,37 +278,7 @@ test('SVG: eingebettete Bilder werden komprimiert', async () => {
   assert.match(text, /data:image\/png;base64,AAAA"/); // würde größer werden
 });
 
-// Nachbildung der Video-Bibliothek, der echte Ablauf steht in browser.test.js
-function mediabunny(o = {}) {
-  const v = h.st.video = { disposed: 0 };
-  h.win.VideoEncoder = class {};
-  class Target { }
-  const M = {
-    ALL_FORMATS: [], BlobSource: class {}, BufferTarget: Target, Mp4OutputFormat: class {}, Quality: class { constructor(q) { Object.assign(this, q); } },
-    Output: class { constructor(x) { this.target = x.target; } },
-    Input: class {
-      canRead = async () => !o.unreadable;
-      getPrimaryVideoTrack = async () => o.noVideo ? null : { getDisplayWidth: async () => 1920, getDisplayHeight: async () => 1080, computePacketStats: async () => ({ averagePacketRate: o.fps ?? 30 }) };
-      getPrimaryAudioTrack = async () => o.silent ? null : { computePacketStats: async () => ({ averageBitrate: 160000 }), getNumberOfChannels: async () => 2, getSampleRate: async () => 48000 };
-      computeDuration = async () => o.duration ?? 0.01;
-      dispose() { v.disposed++; }
-    },
-    getFirstEncodableAudioCodec: async () => o.noAudioCodec ? null : 'aac',
-    Conversion: { init: async x => (v.options = x, v.conversion = {
-      isValid: true, discardedTracks: o.discarded ? [{}] : [], cancel() { v.stop?.(new Error('canceled')); },
-      async execute() {
-        this.onProgress(0.345);
-        v.progress = status(); v.cancelShown = h.el('cancelBtn').style.display;
-        if (o.hang) await new Promise((_, reject) => { v.stop = reject; });
-        x.output.target.buffer = new ArrayBuffer(400);
-      } }) }
-  };
-  h.win.Mediabunny = M;
-  h.get('mediabunny = null');
-  const append = h.win.Element.prototype.append.bind(h.doc.head);
-  h.doc.head.append = s => { append(s); (v.scripts = v.scripts || []).push(s.src); setTimeout(() => o.loadFail ? s.onerror() : s.onload(), 0); };
-  return v;
-}
+const mediabunny = o => h.mediabunny(o);
 test('Video: jedes Format wird MP4, mit Fortschritt und Abbrechen-Knopf', async () => {
   const v = mediabunny();
   for (const kind of ['mp4', 'mov', 'webm', 'mkv']) {
