@@ -227,6 +227,25 @@ test('Chrome: Bilder komprimieren trifft das Ziel, Farben und Transparenz bleibe
   }
 });
 
+test('Chrome: komprimiertes SVG sieht gleich aus und führt auch direkt geöffnet keinen Code aus', opts, async () => {
+  const src = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="40" height="20" onload="window.hacked=1">'
+    + '<script>window.hacked=1</script><!-- ' + 'x'.repeat(200) + ' --><defs><linearGradient id="v"><stop stop-color="#f00"/></linearGradient><rect id="r" width="20" height="20" style="fill:url(#v)"/></defs>'
+    + '<use xlink:href="#r"/><image href="x" onerror="window.hacked=1"/><animate attributeName="x" onbegin="window.hacked=1" dur="1s"/></svg>';
+  const small = await compress('a.svg', src, 50);
+  const r = await decode(small, 'image/svg+xml');
+  assert.deepEqual([r.w, r.h], [40, 20]);
+  near(r.px[0], RED, 'links'); assert.equal(r.px[1][3], 0);
+  // Ohne Bereinigung würde der Code hier laufen, das zeigt der Vergleich mit dem Original
+  for (const [svg, hacked] of [[src, 1], [small.toString(), undefined]]) {
+    const own = await browser.newContext({ serviceWorkers: 'block' }), direct = await own.newPage();
+    await direct.route('**/direkt.svg', q => q.fulfill({ contentType: 'image/svg+xml', body: svg }));
+    await direct.goto(base + 'direkt.svg');
+    await direct.waitForTimeout(300);
+    assert.equal(await direct.evaluate(() => window.hacked), hacked);
+    await own.close();
+  }
+});
+
 test('Chrome: animiertes GIF wird eine kleinere, abspielbare WEBP-Animation', opts, async () => {
   const src = fs.readFileSync(path.join(__dirname, 'test-files/animation.gif'));
   const small = await compress('a.gif', src, 50);

@@ -212,6 +212,7 @@
       color: var(--muted);
     }
     .quality-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+    .warning { color: #fbbf24; line-height: 1.45; }
     #status {
       margin-top: 12px;
       font-size: 0.9rem;
@@ -300,6 +301,7 @@
             <span>Kleinste Datei</span>
           </div>
           <div id="compressGoal"></div>
+          <div id="svgWarning" class="warning">⚠️ SVG-Dateien können Skripte enthalten. Sie werden beim Komprimieren zur Sicherheit entfernt. Besondere oder interaktive SVGs können danach anders aussehen.</div>
         </div>
 
         <button id="convertBtn" disabled>Konvertieren &amp; Downloaden</button>
@@ -412,6 +414,7 @@
     const compressRange = document.getElementById("compressRange");
     const compressVal = document.getElementById("compressVal");
     const compressGoal = document.getElementById("compressGoal");
+    const svgWarning = document.getElementById("svgWarning");
     const cancelBtn = document.getElementById("cancelBtn");
     const convertBtn = document.getElementById("convertBtn");
     const saveAsBtn = document.getElementById("saveAsBtn");
@@ -444,6 +447,7 @@
     targetSelect.addEventListener("change", () => {
       const t = targetSelect.value;
       compressRow.style.display = t === "compress" ? "flex" : "none";
+      svgWarning.style.display = detectedFormat === "svg" ? "block" : "none";
       updateCompressInfo();
       updateSaveButtons();
       qualityRow.style.display = (t === "jpg" || t === "webp") ? "flex" : "none";
@@ -1385,25 +1389,51 @@ ${pageText}
       });
     }
 
-    // Entfernt Kommentare und Leerraum, rundet Pfade und komprimiert eingebettete Bilder
+    // Entfernt Skripte, Ereignisse wie onload, javascript:-Links und eingebettetes HTML aus einem SVG.
+    // Liefert das bereinigte Element und ob etwas davon enthalten war.
+    function cleanSvg(text) {
+      // Eigene Kürzel aus dem DOCTYPE (z. B. von Illustrator) kennt der HTML-Parser nicht, deshalb vorher einsetzen
+      const entities = Object.fromEntries([...text.matchAll(/<!ENTITY\s+([\w.-]+)\s+(["'])(.*?)\2\s*>/g)].map(m => [m[1], m[3]]));
+      const source = text.replace(/<!DOCTYPE[^[>]*(\[[\s\S]*?\]\s*)?>/i, "").replace(/&([\w.-]+);/g, (all, name) => Object.hasOwn(entities, name) ? entities[name] : all);
+      DOMPurify.addHook("uponSanitizeAttribute", (node, data) => {
+        const tag = node.localName.toLowerCase();
+        // <use> nur innerhalb der Datei, Animationen dürfen keine Links oder Ereignisse setzen
+        if (tag === "use" && /href$/i.test(data.attrName) && !data.attrValue.trim().startsWith("#")) data.keepAttr = false;
+        if (/^(animate|set)/.test(tag) && data.attrName === "attributename" && /^on|href$/i.test(data.attrValue.trim())) data.keepAttr = false;
+      });
+      let body;
+      try {
+        body = DOMPurify.sanitize(source, { RETURN_DOM: true, SANITIZE_DOM: false, USE_PROFILES: { svg: true, svgFilters: true },
+          ADD_TAGS: ["use", "animate", "set"], ADD_ATTR: ["from", "to", "calcmode", "mix-blend-mode", "isolation", "enable-background", "requiredfeatures"] });
+      } finally {
+        DOMPurify.removeHook("uponSanitizeAttribute");
+      }
+      const active = DOMPurify.removed.some(({ element, attribute }) => element
+        ? /^(script|foreignobject|iframe|object|embed|handler)$/i.test(element.localName || "")
+        : attribute && (/^on/i.test(attribute.name) || /^\s*javascript:/i.test(attribute.value)));
+      return { svg: body.querySelector("svg"), active };
+    }
+
+    // Entfernt Skripte, Kommentare und Leerraum, rundet Pfade und komprimiert eingebettete Bilder
     async function compressSvg(file, target) {
-      const doc = new DOMParser().parseFromString(await file.text(), "image/svg+xml");
-      if (doc.querySelector("parsererror")) throw new Error("Das SVG ist beschädigt.");
-      const walker = doc.createTreeWalker(doc, 0x4 | 0x80), junk = []; // Text und Kommentare
+      const { svg, active } = cleanSvg(await readText(file));
+      if (!svg) throw new Error("Das SVG ist beschädigt.");
+      if (active) resultNote = "⚠️ Aus dem SVG wurden Skripte oder eingebettetes HTML entfernt. Prüfe, ob es noch richtig aussieht.";
+      const walker = svg.ownerDocument.createTreeWalker(svg, 0x4), junk = []; // nur Text
       while (walker.nextNode()) {
         const n = walker.currentNode;
-        if (n.nodeType === 8 || (!n.data.trim() && !n.parentNode.closest("text,style,script,foreignObject,title,desc"))) junk.push(n);
+        if (!n.data.trim() && !n.parentNode.closest("text,style,title,desc")) junk.push(n);
       }
-      junk.push(...doc.querySelectorAll("metadata"));
+      junk.push(...svg.querySelectorAll("metadata"));
       junk.forEach(n => n.remove());
-      const result = () => new Blob([new XMLSerializer().serializeToString(doc)], { type: MIME_TYPES.svg });
+      const result = () => new Blob([new XMLSerializer().serializeToString(svg)], { type: MIME_TYPES.svg });
 
-      const paths = [...doc.querySelectorAll("path[d]")].map(e => [e, e.getAttribute("d")]);
+      const paths = [...svg.querySelectorAll("path[d]")].map(e => [e, e.getAttribute("d")]);
       const round = steps => paths.forEach(([e, d]) => e.setAttribute("d", roundPath(d, steps)));
       for (const steps of [100000, 10000, 3000]) if (result().size > target) round(steps);
 
       const images = [];
-      for (const e of doc.querySelectorAll("image[width][height]")) for (const attr of ["href", "xlink:href"]) {
+      for (const e of svg.querySelectorAll("image[width][height]")) for (const attr of ["href", "xlink:href"]) {
         const url = e.getAttribute(attr) || "", [, type] = url.match(/^data:image\/(png|jpe?g|webp);base64,/) || [];
         if (!type) continue;
         images.push({ size: url.length, shrink: async goal => {

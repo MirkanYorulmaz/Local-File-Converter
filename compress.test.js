@@ -223,8 +223,49 @@ test('SVG: Kommentare und Leerraum weg, Pfade gerundet, Text unverändert', asyn
   assert.ok(text.includes('d="M10.12 10.99L90.12,10.56 50.12 0.99-15.56 60z"'), text);
   assert.ok(text.includes(arc) && text.includes('a <tspan>b</tspan> <tspan>c</tspan>'));
   assert.match(status(), /Kleiner ging es nicht/);
-  await compress(h.file('<svg><g></svg>', 'b.svg'), 50);
+  await compress(h.file('kein Bild', 'b.svg'), 50);
   assert.match(status(), /Das SVG ist beschädigt/);
+});
+test('SVG: Warnung vor Skripten beim Komprimieren, deutlicher bei echten Funden', async () => {
+  const pad = '<!-- ' + 'x'.repeat(200) + ' -->', svg = inner => h.file(`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">${pad}${inner}</svg>`, 'a.svg');
+  const choose = async (file, target) => { await h.pick(file); h.el('targetFormat').value = target; h.el('targetFormat').dispatchEvent(new h.win.Event('change')); };
+  const shown = id => h.el(id).style.display !== 'none';
+  await choose(svg('<g/>'), 'compress');
+  assert.ok(shown('compressRow') && shown('svgWarning'));
+  assert.match(h.el('svgWarning').textContent, /können Skripte enthalten/);
+  await choose(await h.sample('jpg'), 'compress');
+  assert.ok(shown('compressRow') && !shown('svgWarning'));
+
+  for (const [inner, gone] of [['<script>boese</script>', /boese|script/], ['<g onload="boese()"/>', /boese|onload/], ['<a xlink:href=" javascript:boese()"><g/></a>', /boese/],
+    ['<foreignObject><p>boese</p></foreignObject>', /foreignObject/i]]) {
+    const out = await (await compress(svg(inner), 0)).text();
+    assert.doesNotMatch(out, gone, inner);
+    assert.match(status(), /Komprimiert: .*Skripte oder eingebettetes HTML entfernt/, inner);
+  }
+  await compress(svg('<g id="on"/>'), 0);
+  assert.equal(status(), 'Komprimiert: a_komprimiert.svg');
+});
+test('SVG: Bereinigen behält Verläufe, Verweise, Stile, Animationen und Kürzel aus dem DOCTYPE', async () => {
+  const text = `<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/x.dtd" [ <!ENTITY farbe "#ff0000"> <!ENTITY ns "http://www.w3.org/2000/svg"> ]>
+<svg xmlns="&ns;" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 9 9"><!-- ${'x'.repeat(300)} -->
+<defs><linearGradient id="links" gradientUnits="userSpaceOnUse"><stop stop-color="&farbe;"/></linearGradient><g id="title"/></defs>
+<style>.a{fill:url(#links)}</style><use xlink:href="#title"/><use href="https://x.example/a.svg#b"/><g class="a" style="mix-blend-mode:multiply"/>
+<rect><animate attributeName="x" from="0" to="5" dur="1s"/><set attributeName="href" to="https://x.example"/></rect><text>A &amp; B&lt;</text></svg>`;
+  const out = await (await compress(h.file(text, 'a.svg'), 0)).text();
+  const doc = new h.win.DOMParser().parseFromString(out, 'image/svg+xml'), q = s => doc.querySelector(s);
+  assert.equal(doc.querySelector('parsererror'), null, out);
+  assert.equal(doc.documentElement.namespaceURI, 'http://www.w3.org/2000/svg');
+  assert.equal(doc.documentElement.getAttribute('viewBox'), '0 0 9 9');
+  assert.equal(q('linearGradient').id, 'links');
+  assert.equal(q('stop').getAttribute('stop-color'), '#ff0000');
+  assert.match(q('style').textContent, /url\(#links\)/);
+  assert.equal(q('use').getAttributeNS('http://www.w3.org/1999/xlink', 'href'), '#title');
+  assert.equal(doc.querySelectorAll('use')[1].attributes.length, 0);
+  assert.equal(q('g.a').getAttribute('style'), 'mix-blend-mode:multiply');
+  assert.deepEqual(['attributeName', 'from', 'to'].map(a => q('animate').getAttribute(a)), ['x', '0', '5']);
+  assert.equal(q('set').hasAttribute('attributeName'), false);
+  assert.equal(q('text').textContent, 'A & B<');
 });
 test('SVG: eingebettete Bilder werden komprimiert', async () => {
   const data = Buffer.from(noise(20000)).toString('base64');
