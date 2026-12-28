@@ -28,7 +28,7 @@ test('Vorher: jedes Quellformat bekommt eine Vorschau', async () => {
 test('Nachher: jedes Zielformat bekommt eine Vorschau', async () => {
   const map = h.plain(h.get('TARGET_MAP')), done = new Set();
   for (const [src, targets] of Object.entries(map)) for (const t of targets) {
-    if (done.has(t)) continue;
+    if (done.has(t) || t === 'compress') continue; // siehe compress.test.js
     done.add(t);
     const box = await after(await h.sample(src), t);
     assert.match(box.textContent, /^Nachher/, t);

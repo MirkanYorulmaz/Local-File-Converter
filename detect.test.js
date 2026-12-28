@@ -15,6 +15,11 @@ test('Magic Bytes: PNG, JPG, PDF, GIF, WEBP, BMP', async () => {
   assert.equal(await det(await h.sample('webp')), 'webp');
   assert.equal(await det(await h.sample('bmp')), 'bmp');
 });
+test('Magic Bytes: Videos, aber weder HEIC-Bilder noch Tondateien', async () => {
+  for (const k of ['mp4', 'mov', 'webm', 'mkv']) assert.equal(await det(await h.sample(k)), k);
+  assert.equal(await det(h.file('\0\0\0\x18ftypheic', 'a.heic')), 'heic');
+  assert.equal(await det(h.file('\0\0\0\x18ftypM4A ', 'a.m4a')), 'm4a');
+});
 test('Magic Bytes haben Vorrang vor der Endung', async () => {
   assert.equal(await det(h.file(PNG, 'foto.jpg')), 'png');
 });

@@ -43,7 +43,7 @@ function swEnv(extra = {}) {
   const cache = { addAll: async a => log.added.push(...a), put: async (r, res) => log.puts.push([r.url, res]) };
   const env = { URL, Promise, location: { origin: 'http://localhost' },
     self: { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() { log.skip++; }, clients: { claim() { log.claim++; } } },
-    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v4'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
+    caches: { open: async () => cache, keys: async () => ['alt', 'local-file-converter-v5'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
     fetch: async () => ({ clone: () => 'kopie' }), ...extra };
   vm.runInNewContext(sw, env);
   return { L, log };
@@ -125,13 +125,16 @@ afterEach(() => h.finish());
 
 test('Jedes Zielformat hat Bezeichnung und MIME-Typ', () => {
   const map = h.plain(h.get('TARGET_MAP')), labels = h.get('FORMAT_LABELS'), mimes = h.get('MIME_TYPES');
-  for (const [src, targets] of Object.entries(map)) for (const t of targets)
-    assert.ok(labels[t] && mimes[t], `${src} → ${t}: Label/MIME fehlt`);
+  const ext = h.get('COMPRESS_EXT');
+  for (const [src, targets] of Object.entries(map)) for (const t of targets) {
+    if (t === 'compress') assert.ok(mimes[ext[src]] && labels[ext[src]], `${src} komprimieren: Label/MIME fehlt`);
+    else assert.ok(labels[t] && mimes[t], `${src} → ${t}: Label/MIME fehlt`);
+  }
 });
 test('Konvertierungsmatrix: jede angebotene Konvertierung liefert eine Datei', async () => {
   const map = h.plain(h.get('TARGET_MAP'));
   let n = 0;
-  for (const [src, targets] of Object.entries(map)) for (const t of targets) {
+  for (const [src, targets] of Object.entries(map)) for (const t of targets.filter(x => x !== 'compress')) { // siehe compress.test.js
     const b = await h.convert(await h.sample(src), t);
     assert.ok(b && b.size > 0, `${src} → ${t} liefert nichts`);
     n++;
