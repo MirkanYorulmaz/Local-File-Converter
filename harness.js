@@ -48,6 +48,7 @@ async function load(opts = {}) {
   win.Blob = NodeBlob; win.File = TestFile;
   win.URL.createObjectURL = b => { const u = 'blob:mock/' + (st.created.length + 1); st.created.push({ u, b }); return u; };
   win.URL.revokeObjectURL = u => st.revoked.push(u);
+  win.CompressionStream = CompressionStream; win.Response = Response;
   win.setImmediate = (f, ...a) => setImmediate(f, ...a);
   win.clearImmediate = id => clearImmediate(id);
   // jsdom-FileReader akzeptiert keine Node-Blobs (JSZip nutzt ihn für Blob-Eingaben)
@@ -131,6 +132,9 @@ async function load(opts = {}) {
     tick: (ms = 20) => new Promise(r => setTimeout(r, ms)),
     pick: async f => { await win.handleSelectedFile(f); return f; },
     convert: async (f, target) => { await win.handleSelectedFile(f); return win.buildOutputBlob(target); },
+    queue: async (files, target) => {
+      await win.handleFiles(files); h.el('targetFormat').value = target; await win.runConversion(false);
+    },
     run: async (f, target, picker = false) => {
       await win.handleSelectedFile(f); h.el('targetFormat').value = target; await win.runConversion(picker);
     },

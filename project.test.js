@@ -105,18 +105,36 @@ test('make-www.js: die App enthält alle Dateien, die offline gebraucht werden',
 });
 test('Android-Code: landet im Paket der App und passt zu den Aufrufen in index.html', () => {
   const { appId } = JSON.parse(fs.readFileSync(here('capacitor.config.json'), 'utf8'));
+  const files = fs.readdirSync(here('android-src')).filter(f => f.endsWith('.java'));
   inTempDir(['android-src'], dir => {
-    execFileSync(process.execPath, [path.join(dir, 'android-src/install.js')]);
+    const main = path.join(dir, 'android/app/src/main'), manifest = path.join(main, 'AndroidManifest.xml');
+    fs.mkdirSync(main, { recursive: true });
+    fs.writeFileSync(manifest, '<manifest>\n    <application>\n    </application>\n</manifest>\n');
+    for (let i = 0; i < 2; i++) execFileSync(process.execPath, [path.join(dir, 'android-src/install.js')]); // auch wiederholt nur ein Eintrag
+    const xml = fs.readFileSync(manifest, 'utf8');
+    assert.equal(xml.split('android:name=".WorkService"').length, 2);
+    assert.match(xml, /foregroundServiceType="dataSync"/);
+    for (const p of ['FOREGROUND_SERVICE', 'FOREGROUND_SERVICE_DATA_SYNC', 'POST_NOTIFICATIONS', 'WAKE_LOCK'])
+      assert.equal(xml.split(`"android.permission.${p}"`).length, 2, p);
     const target = path.join(dir, 'android/app/src/main/java', ...appId.split('.'));
-    for (const f of ['MainActivity.java', 'SaveAsPlugin.java'])
+    for (const f of files)
       assert.ok(fs.readFileSync(path.join(target, f), 'utf8').startsWith(`package ${appId};`), f);
   });
   const java = fs.readFileSync(here('android-src/SaveAsPlugin.java'), 'utf8');
-  const [, plugin, method, args] = html.match(/Plugins\.(SaveAs)\.(\w+)\(\{ ([^}]+) \}\)/);
-  assert.ok(java.includes(`@CapacitorPlugin(name = "${plugin}")`));
-  assert.ok(java.includes(`public void ${method}(PluginCall call)`));
-  for (const a of args.split(', ')) assert.ok(java.includes(`call.getString("${a}"`), a);
-  assert.ok(java.includes('answer.put("saved"'));
+  assert.ok(java.includes('@CapacitorPlugin(name = "SaveAs")'));
+  const calls = [...html.matchAll(/SaveAs\.(\w+)\((?:\{ ([^}]+) \})?\)/g)];
+  assert.deepEqual(calls.map(c => c[1]).sort(), ['pickFolder', 'save', 'saveToFolder']);
+  for (const [, method, args = ''] of calls) {
+    const body = java.split(`public void ${method}(PluginCall call)`)[1]?.split('@PluginMethod')[0];
+    assert.ok(body, method);
+    for (const a of args.split(', ').filter(Boolean)) assert.match(body, new RegExp(`call\\.get\\w+\\("${a.split(':')[0]}"`), a);
+  }
+  const background = fs.readFileSync(here('android-src/BackgroundPlugin.java'), 'utf8');
+  assert.ok(background.includes('@CapacitorPlugin(name = "Background")'));
+  for (const [, action] of html.matchAll(/background\("(\w+)"/g)) assert.ok(background.includes(`public void ${action}(PluginCall call)`), action);
+  const activity = fs.readFileSync(here('android-src/MainActivity.java'), 'utf8');
+  for (const c of ['SaveAsPlugin', 'BackgroundPlugin']) assert.ok(activity.includes(`registerPlugin(${c}.class)`), c);
+  for (const [, key] of html.matchAll(/const \{ (folder|saved) \} = await/g)) assert.ok(java.includes(`answer.put("${key}"`), key);
 });
 
 let h;

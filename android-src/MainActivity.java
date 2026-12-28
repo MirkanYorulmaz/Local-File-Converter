@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(SaveAsPlugin.class);
+        registerPlugin(BackgroundPlugin.class);
         super.onCreate(savedInstanceState);
         // „Zurück“ schließt zuerst die große Vorschau und erst danach die App
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
