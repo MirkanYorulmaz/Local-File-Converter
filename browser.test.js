@@ -197,6 +197,111 @@ test('Chrome: präparierte Dateien führen weder in der Vorschau noch im Ergebni
   assert.equal(await result.evaluate(() => window.hacked), undefined);
 });
 
+// ---------- Komprimieren ----------
+// Bild mit vielen Details, damit es sich nicht von selbst klein speichern lässt. Oben links ist es rot.
+const detailed = async (type = 'image/png', alpha = false) => Buffer.from(await page.evaluate(([t, alpha]) => {
+  const c = document.createElement('canvas'); c.width = 600; c.height = 400;
+  const x = c.getContext('2d');
+  for (let i = 0; i < 4000; i++) { x.fillStyle = `hsl(${i * 37 % 360} 80% 50%)`; x.fillRect(i * 7919 % 600, i * 104729 % 400, 9, 9); }
+  x.fillStyle = '#f00'; x.fillRect(0, 0, 200, 200);
+  if (alpha) x.clearRect(400, 200, 200, 200);
+  return c.toDataURL(t, 0.98).split(',')[1];
+}, [type, alpha]), 'base64');
+const compress = async (name, content, percent) => {
+  await pick(name, content);
+  await page.evaluate(p => { compressRange.value = p; }, percent);
+  return build('compress');
+};
+const isNearTarget = (out, content, percent) => assert.ok(out.length <= content.length * (1 - percent / 100) * 1.05, `${out.length} von ${content.length} bei ${percent} %`);
+
+test('Chrome: Bilder komprimieren trifft das Ziel, Farben und Transparenz bleiben', opts, async () => {
+  for (const [name, type, out] of [['a.jpg', 'image/jpeg', 'image/jpeg'], ['a.webp', 'image/webp', 'image/webp'], ['a.png', 'image/png', 'image/webp']]) {
+    const src = await detailed(type, type !== 'image/jpeg');
+    for (const percent of [40, 80]) {
+      const small = await compress(name, src, percent);
+      isNearTarget(small, src, percent);
+      const r = await decode(small, out, [[0.15, 0.2], [0.85, 0.75]]);
+      near(r.px[0], RED, name);
+      if (type !== 'image/jpeg') assert.equal(r.px[1][3], 0, name + ' muss durchsichtig bleiben');
+    }
+  }
+});
+
+test('Chrome: animiertes GIF wird eine kleinere, abspielbare WEBP-Animation', opts, async () => {
+  const src = fs.readFileSync(path.join(__dirname, 'test-files/animation.gif'));
+  const small = await compress('a.gif', src, 50);
+  isNearTarget(small, src, 50);
+  const info = await page.evaluate(async b64 => {
+    const d = new ImageDecoder({ type: 'image/webp', data: Uint8Array.from(atob(b64), c => c.charCodeAt(0)) });
+    await d.completed; await d.tracks.ready;
+    const { image } = await d.decode({ frameIndex: 4 });
+    return { frames: d.tracks.selectedTrack.frameCount, loop: d.tracks.selectedTrack.repetitionCount === Infinity, ms: image.duration / 1000 };
+  }, small.toString('base64'));
+  assert.deepEqual(info, { frames: 5, loop: true, ms: 200 });
+});
+
+test('Chrome: PDF und DOCX komprimieren verkleinert die Bilder, Text bleibt lesbar', opts, async () => {
+  const png = await detailed('image/png', true), jpg = await detailed('image/jpeg');
+  const { PDFDocument } = require('./lib/pdf-lib.min.js');
+  const doc = await PDFDocument.create(), p = doc.addPage([600, 800]);
+  p.drawText('Rechnung 123', { x: 20, y: 20 });
+  p.drawImage(await doc.embedJpg(jpg), { x: 0, y: 400, width: 600, height: 400 });
+  p.drawImage(await doc.embedPng(png), { x: 0, y: 40, width: 540, height: 360 });
+  const src = Buffer.from(await doc.save()), small = await compress('a.pdf', src, 80);
+  isNearTarget(small, src, 80);
+  assert.match((await convert('klein.pdf', small, 'txt')).toString(), /Rechnung 123/);
+  const r = await decode(await convert('klein.pdf', small, 'png'), 'image/png', [[0.15, 0.1], [0.12, 0.6], [0.8, 0.9]]);
+  near(r.px[0], RED, 'JPG'); near(r.px[1], RED, 'PNG'); near(r.px[2], WHITE, 'durchsichtige Stelle');
+
+  const docx = await convert('b.jpg', jpg, 'docx'), smallDocx = await compress('b.docx', docx, 80);
+  isNearTarget(smallDocx, docx, 80);
+  const html = (await convert('b.docx', smallDocx, 'html')).toString();
+  near((await decode(Buffer.from(html.match(/data:image\/jpeg;base64,([^"]+)/)[1], 'base64'), 'image/jpeg', [[0.15, 0.2]])).px[0], RED, 'DOCX');
+});
+
+test('Chrome: Video mit Ton komprimieren, Vorschau spielt ab', opts, async () => {
+  // Zwei Sekunden Video mit Ton im Browser erzeugen
+  const src = Buffer.from(await page.evaluate(async () => {
+    const M = await loadMediabunny();
+    const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+    const x = c.getContext('2d'), out = new M.Output({ format: new M.Mp4OutputFormat(), target: new M.BufferTarget() });
+    const video = new M.CanvasSource(c, { codec: 'avc', quality: new M.Quality({ bitrate: 4e6 }) });
+    const audio = new M.AudioBufferSource({ codec: 'opus', quality: new M.Quality({ bitrate: 128000 }) });
+    out.addVideoTrack(video); out.addAudioTrack(audio);
+    await out.start();
+    const sound = new AudioBuffer({ length: 96000, sampleRate: 48000, numberOfChannels: 1 }), wave = sound.getChannelData(0);
+    for (let i = 0; i < wave.length; i++) wave[i] = Math.sin(i / 17) / 3;
+    await audio.add(sound);
+    for (let f = 0; f < 60; f++) {
+      for (let i = 0; i < 400; i++) { x.fillStyle = `hsl(${(i * 37 + f * 9) % 360} 80% 50%)`; x.fillRect((i * 7919 + f * 5) % 640, i * 104729 % 360, 40, 40); }
+      x.fillStyle = '#f00'; x.fillRect(0, 0, 200, 200);
+      await video.add(f / 30, 1 / 30);
+    }
+    await out.finalize();
+    return toBase64(new Uint8Array(out.target.buffer));
+  }), 'base64');
+  const small = await compress('film.mp4', src, 70);
+  assert.ok(small.length <= src.length * 0.45, `${small.length} von ${src.length}`); // Kodierer treffen kurze Videos nur ungefähr
+  const info = await page.evaluate(async b64 => {
+    const M = await loadMediabunny(), blob = new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: 'video/mp4' });
+    const input = new M.Input({ source: new M.BlobSource(blob), formats: M.ALL_FORMATS });
+    const track = await input.getPrimaryVideoTrack(), sound = await input.getPrimaryAudioTrack();
+    await showPreview(resultPreview, 'Nachher', blob, 'mp4');
+    resultBox.style.display = 'block';
+    const v = resultPreview.querySelector('video');
+    v.muted = true;
+    v.currentTime = 1;
+    await new Promise((ok, no) => { v.onseeked = ok; v.addEventListener('error', () => no(new Error('Vorschau spielt nicht'))); });
+    const c = document.createElement('canvas'); c.width = v.videoWidth; c.height = v.videoHeight;
+    const x = c.getContext('2d'); x.drawImage(v, 0, 0);
+    return { codec: await track.getCodec(), sound: !!sound, seconds: Math.round(await input.computeDuration()), ratio: (c.width / c.height).toFixed(1),
+      px: [...x.getImageData(c.width * 0.1, c.height * 0.2, 1, 1).data] };
+  }, small.toString('base64'));
+  assert.deepEqual({ ...info, px: 0 }, { codec: 'avc', sound: true, seconds: 2, ratio: '1.8', px: 0 });
+  assert.ok(info.px[0] > 200 && info.px[1] < 50 && info.px[2] < 50, `Farbe ${info.px}`);
+  assert.deepEqual(problems, []);
+});
+
 test('Chrome: startet und konvertiert komplett offline, ohne fremde Server', opts, async () => {
   await page.evaluate(() => navigator.serviceWorker.ready);
   await context.setOffline(true);

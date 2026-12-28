@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#0f172a" />
   <title>Local File Converter</title>
   <link rel="manifest" href="./manifest.json" />
@@ -264,7 +264,7 @@
         <label class="upload-box" id="dropZone" for="fileInput">
           <strong>Datei aus Handy-Ordner wählen</strong>
           <div style="font-size:0.82rem;margin-top:6px;">
-            PNG, JPG, WEBP, BMP, GIF, SVG, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)
+            PNG, JPG, WEBP, BMP, GIF, SVG, MP4, MOV, WEBM, MKV, PDF, DOCX, TXT, HTML, MD, JSON, CSV (Endung nicht nötig)
           </div>
         </label>
         <input id="fileInput" type="file" />
@@ -289,8 +289,23 @@
           <input type="range" id="qualityRange" min="10" max="100" value="92" />
         </div>
 
+        <div class="quality-row" id="compressRow">
+          <div style="display:flex;justify-content:space-between;">
+            <label for="compressRange">Komprimierung</label>
+            <strong id="compressVal" style="color:var(--text);">50 %</strong>
+          </div>
+          <input type="range" id="compressRange" min="0" max="99" value="50" />
+          <div style="display:flex;justify-content:space-between;">
+            <span>Beste Qualität</span>
+            <span>Kleinste Datei</span>
+          </div>
+          <div id="compressGoal"></div>
+        </div>
+
         <button id="convertBtn" disabled>Konvertieren &amp; Downloaden</button>
         <button id="saveAsBtn" class="secondary" disabled>Speicherort wählen &amp; speichern...</button>
+
+        <button id="cancelBtn" class="secondary" type="button" style="display:none;">Abbrechen</button>
 
         <div id="status" role="status" aria-live="polite"></div>
 
@@ -316,19 +331,31 @@
 
   <script>
     const TARGET_MAP = {
-      png:  ["jpg","webp","pdf","docx","ico","bmp","svg","zip"],
-      jpg:  ["png","webp","pdf","docx","ico","bmp","svg","zip"],
-      webp: ["png","jpg","pdf","docx","ico","bmp","svg","zip"],
-      bmp:  ["png","jpg","webp","pdf","docx","ico","zip"],
-      gif:  ["png","jpg","webp","pdf","docx","zip"],
-      svg:  ["png","jpg","webp","pdf","txt","zip"],
-      pdf:  ["txt","md","html","docx","png","jpg","zip"],
-      docx: ["txt","html","md","zip"],
+      png:  ["jpg","webp","pdf","docx","ico","bmp","svg","compress","zip"],
+      jpg:  ["png","webp","pdf","docx","ico","bmp","svg","compress","zip"],
+      webp: ["png","jpg","pdf","docx","ico","bmp","svg","compress","zip"],
+      bmp:  ["png","jpg","webp","pdf","docx","ico","compress","zip"],
+      gif:  ["png","jpg","webp","pdf","docx","compress","zip"],
+      svg:  ["png","jpg","webp","pdf","txt","compress","zip"],
+      pdf:  ["txt","md","html","docx","png","jpg","compress","zip"],
+      docx: ["txt","html","md","compress","zip"],
       txt:  ["docx","html","md","pdf","zip"],
       html: ["txt","docx","md","pdf","zip"],
       md:   ["txt","html","docx","pdf","zip"],
       json: ["txt","html","csv","zip"],
-      csv:  ["txt","html","json","zip"]
+      csv:  ["txt","html","json","zip"],
+      mp4:  ["compress"],
+      mov:  ["compress"],
+      webm: ["compress"],
+      mkv:  ["compress"]
+    };
+    const VIDEO_FORMATS = ["mp4","mov","webm","mkv"];
+
+    // Format nach dem Komprimieren: PNG, BMP und GIF können nicht verlustbehaftet speichern.
+    // Reine Textformate stehen hier nicht, für sie gibt es das verlustfreie ZIP.
+    const COMPRESS_EXT = {
+      jpg: "jpg", webp: "webp", png: "webp", bmp: "jpg", gif: "webp", svg: "svg",
+      pdf: "pdf", docx: "docx", mp4: "mp4", mov: "mp4", webm: "mp4", mkv: "mp4"
     };
 
     const FORMAT_LABELS = {
@@ -343,9 +370,13 @@
       txt: "TXT (Reiner Text)",
       md: "MD (Markdown)",
       html: "HTML (Webseite)",
-      zip: "ZIP (Komprimiertes Archiv)",
+      zip: "ZIP (verlustfrei komprimiert)",
       csv: "CSV (Tabelle)",
-      json: "JSON"
+      json: "JSON",
+      mp4: "MP4 (Video)",
+      mov: "MOV (Video)",
+      webm: "WEBM (Video)",
+      mkv: "MKV (Video)"
     };
 
     const MIME_TYPES = {
@@ -362,7 +393,8 @@
       html: "text/html",
       zip: "application/zip",
       csv: "text/csv",
-      json: "application/json"
+      json: "application/json",
+      mp4: "video/mp4"
     };
 
     const fileInput = document.getElementById("fileInput");
@@ -376,6 +408,11 @@
     const qualityRow = document.getElementById("qualityRow");
     const qualityRange = document.getElementById("qualityRange");
     const qualityVal = document.getElementById("qualityVal");
+    const compressRow = document.getElementById("compressRow");
+    const compressRange = document.getElementById("compressRange");
+    const compressVal = document.getElementById("compressVal");
+    const compressGoal = document.getElementById("compressGoal");
+    const cancelBtn = document.getElementById("cancelBtn");
     const convertBtn = document.getElementById("convertBtn");
     const saveAsBtn = document.getElementById("saveAsBtn");
     const statusEl = document.getElementById("status");
@@ -391,13 +428,24 @@
     let lastOutputName = null;
     let lastObjectUrl = null;
     let forceExt = null;
+    let resultNote = ""; // Hinweis, der nach der Fertig-Meldung erscheint
 
     qualityRange.addEventListener("input", () => {
       qualityVal.textContent = `${qualityRange.value} %`;
     });
 
+    function updateCompressInfo() {
+      compressVal.textContent = `${compressRange.value} %`;
+      if (currentFile) compressGoal.textContent = `Ziel: etwa ${formatSize(Math.round(currentFile.size * (1 - compressRange.value / 100)))} statt ${formatSize(currentFile.size)}`;
+    }
+    compressRange.addEventListener("input", updateCompressInfo);
+    cancelBtn.addEventListener("click", () => activeVideo?.cancel());
+
     targetSelect.addEventListener("change", () => {
       const t = targetSelect.value;
+      compressRow.style.display = t === "compress" ? "flex" : "none";
+      updateCompressInfo();
+      updateSaveButtons();
       qualityRow.style.display = (t === "jpg" || t === "webp") ? "flex" : "none";
     });
 
@@ -410,6 +458,9 @@
       if (at(0, "GIF8")) return "gif";
       if (at(0, "BM") && !b[6] && !b[7] && [12, 40, 64, 108, 124].includes(b[14]) && !b[15]) return "bmp";
       if (at(0, "RIFF") && at(8, "WEBP")) return "webp";
+      // MP4 und MOV beginnen gleich, HEIC-/AVIF-Bilder und reine Tondateien nutzen denselben Aufbau
+      if (at(4, "ftyp") && !/^(hei|hev|mif|msf|avi|M4A|M4B)/.test(String.fromCharCode(...b.subarray(8, 12)))) return at(8, "qt") ? "mov" : "mp4";
+      if (at(0, "\x1a\x45\xdf\xa3")) return /\.mkv$/i.test(file.name) ? "mkv" : "webm";
       const name = file.name.toLowerCase(), dot = name.lastIndexOf(".");
       let ext = dot > 0 ? name.slice(dot + 1) : "";
       if (at(0, "PK\x03\x04") && ext === "docx") return "docx";
@@ -427,12 +478,14 @@
         convertBtn.disabled = true;
         saveAsBtn.disabled = true;
         qualityRow.style.display = "none";
+        compressRow.style.display = "none";
         return;
       }
       for (const t of targets) {
         const opt = document.createElement("option");
         opt.value = t;
-        opt.textContent = FORMAT_LABELS[t] || t.toUpperCase();
+        opt.textContent = t !== "compress" ? FORMAT_LABELS[t]
+          : COMPRESS_EXT[fmt] === fmt ? `Komprimieren (bleibt ${fmt.toUpperCase()})` : `Komprimieren (als ${COMPRESS_EXT[fmt].toUpperCase()})`;
         targetSelect.appendChild(opt);
       }
       targetSelect.disabled = false;
@@ -449,6 +502,7 @@
 
     async function handleSelectedFile(file) {
       if (!file) return;
+      activeVideo?.cancel();
       currentFile = file;
       detectedFormat = null;
       const fmt = await detectFormat(file);
@@ -850,6 +904,20 @@ ${pageText}
       return img;
     }
 
+    function previewVideo(blob, setInfo) {
+      const video = el("video", "preview-item");
+      video.controls = true;
+      video.playsInline = true;
+      video.preload = "metadata";
+      video.onloadedmetadata = () => { if (video.videoWidth) setInfo(`${video.videoWidth} × ${video.videoHeight} Pixel`); };
+      video.onerror = () => {
+        URL.revokeObjectURL(video.src);
+        video.replaceWith(el("div", "preview-item", "Keine Vorschau möglich"));
+      };
+      video.src = URL.createObjectURL(blob); // wird in clearPreview freigegeben, solange braucht der Player sie
+      return video;
+    }
+
     // Dateiinhalte sind nicht vertrauenswürdig: Die leere sandbox sperrt Skripte, Formulare und Pop-ups,
     // die CSP dieser Seite gilt im Rahmen weiter und sperrt fremde Server.
     // Links entfallen, weil die Android-App sie sonst im Browser öffnen würde.
@@ -906,6 +974,7 @@ ${pageText}
 
     async function buildPreview(blob, fmt, setInfo) {
       if (["png", "jpg", "webp", "bmp", "gif", "svg", "ico"].includes(fmt)) return previewImage(blob, setInfo);
+      if (VIDEO_FORMATS.includes(fmt)) return previewVideo(blob, setInfo);
       if (fmt === "pdf") return await previewPdf(blob, setInfo);
       if (fmt === "zip") return await previewZip(blob, setInfo);
       if (fmt === "docx") {
@@ -926,6 +995,7 @@ ${pageText}
 
     function clearPreview(box) {
       box._job = null;
+      box.querySelectorAll("video").forEach(v => URL.revokeObjectURL(v.src));
       box.replaceChildren();
     }
 
@@ -951,7 +1021,7 @@ ${pageText}
       const open = el("button", "secondary", "Groß ansehen");
       open.type = "button";
       open.addEventListener("click", () => openLarge(body));
-      body.addEventListener("click", () => openLarge(body));
+      if (!item.matches("video")) body.addEventListener("click", () => openLarge(body)); // Antippen steuert den Player
       box.append(open);
     }
 
@@ -978,14 +1048,477 @@ ${pageText}
       if (e.target.matches("img,canvas")) e.target.classList.toggle("zoomed");
     });
 
+    function toBase64(bytes) {
+      let bin = "";
+      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+      return btoa(bin);
+    }
+
+    // ---------- Komprimieren ----------
+    // Der Regler sagt, um wie viel Prozent die Datei kleiner werden soll. Alles Weitere (Bildqualität,
+    // Auflösung, Bitrate) richtet sich nach der Zielgröße, damit 70 % bei jeder Datei dasselbe bedeutet.
+    const LOW_QUALITY = 0.4, HIGH_QUALITY = 0.95; // darunter lieber die Auflösung senken als Klötzchen zeigen
+
+    // Sucht die beste Qualität, die ins Ziel passt. encode(scale, quality) liefert etwas mit „size“.
+    async function fitSize(encode, target, minScale) {
+      let scale = 1, tooBig = 0, best = await encode(1, HIGH_QUALITY);
+      if (best.size <= target) return best;
+      while ((best = await encode(scale, LOW_QUALITY)).size > target) {
+        if (scale <= minScale) return best;
+        tooBig = scale;
+        scale = Math.max(minScale, scale * Math.min(0.9, Math.max(0.3, Math.sqrt(target / best.size) * 0.95)));
+      }
+      // Zu weit verkleinert? Dann wieder an die Zielgröße herantasten
+      for (let i = 0; i < 4 && tooBig && best.size < target * 0.7; i++) {
+        const middle = (scale + tooBig) / 2, out = await encode(middle, LOW_QUALITY);
+        if (out.size <= target) { best = out; scale = middle; } else tooBig = middle;
+      }
+      let low = LOW_QUALITY, high = HIGH_QUALITY;
+      for (let i = 0; i < 4; i++) {
+        const quality = (low + high) / 2, out = await encode(scale, quality);
+        if (out.size <= target) { best = out; low = quality; } else high = quality;
+      }
+      return best;
+    }
+
+    const minScaleFor = img => Math.min(1, 64 / Math.max(img.width, img.height));
+
+    function drawScaled(img, scale, bg, w = img.width, h = img.height) {
+      const c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(w * scale));
+      c.height = Math.max(1, Math.round(h * scale));
+      const x = c.getContext("2d");
+      x.imageSmoothingQuality = "high";
+      if (bg) { x.fillStyle = bg; x.fillRect(0, 0, c.width, c.height); }
+      x.drawImage(img, 0, 0, c.width, c.height);
+      return c;
+    }
+
+    async function encodeCanvas(canvas, mime, quality) {
+      const out = await new Promise(res => canvas.toBlob(res, mime, quality));
+      if (!out) throw new Error("Bild zu groß für dieses Gerät.");
+      if (out.type !== mime) throw new Error(mime.split("/")[1].toUpperCase() + " wird von diesem Gerät nicht unterstützt.");
+      return out;
+    }
+
+    // Verkleinert ein Canvas oder ImageBitmap auf die Zielgröße, liefert { blob, size, width, height }
+    function shrinkImage(img, mime, target, bg = null) {
+      let scaled = null, at = 0;
+      return fitSize(async (scale, quality) => {
+        if (scale !== at) { scaled = drawScaled(img, scale, bg); at = scale; }
+        const blob = await encodeCanvas(scaled, mime, quality);
+        return { blob, size: blob.size, width: scaled.width, height: scaled.height };
+      }, target, minScaleFor(img));
+    }
+
+    // Teilt das Ziel auf alle Bilder eines Dokuments auf. „fixed“ ist alles, was sich nicht komprimieren lässt.
+    // Braucht ein Bild weniger als seinen Anteil, bekommen die folgenden mehr.
+    async function shrinkAll(images, fixed, target) {
+      let budget = target - fixed, left = images.reduce((n, i) => n + i.size, 0), n = 0;
+      for (const img of images) {
+        if (budget >= left) return;
+        statusEl.textContent = `Bild ${++n}/${images.length} wird komprimiert ...`;
+        let size = img.size;
+        try {
+          size = await img.shrink(Math.max(img.size * 0.01, budget * img.size / left));
+        } catch (err) {
+          console.warn("Bild bleibt unverändert:", err);
+        }
+        budget -= size;
+        left -= img.size;
+      }
+    }
+
+    async function openAnimation(file, mime) {
+      if (typeof ImageDecoder === "undefined") {
+        if (mime === "image/gif") resultNote = "Dieses Gerät kann nur das erste Bild einer Animation übernehmen.";
+        return null;
+      }
+      const decoder = new ImageDecoder({ data: await file.arrayBuffer(), type: mime, preferAnimation: true });
+      try {
+        await decoder.completed;
+        await decoder.tracks.ready;
+        if (decoder.tracks.selectedTrack.frameCount > 1) return decoder;
+      } catch (err) {
+        console.warn("Animation nicht lesbar:", err);
+      }
+      decoder.close();
+      return null;
+    }
+
+    // Setzt einzeln komprimierte WEBP-Bilder zu einer WEBP-Animation zusammen
+    async function buildAnimatedWebp(frames, width, height, loops) {
+      const chunk = (id, ...parts) => {
+        const size = parts.reduce((n, p) => n + p.length, 0), head = new Uint8Array(8);
+        for (let i = 0; i < 4; i++) head[i] = id.charCodeAt(i);
+        new DataView(head.buffer).setUint32(4, size, true);
+        return [head, ...parts, new Uint8Array(size % 2)];
+      };
+      const u24 = n => [n & 255, (n >> 8) & 255, (n >> 16) & 255];
+      const size = [...u24(width - 1), ...u24(height - 1)];
+      const parts = [
+        ...chunk("VP8X", new Uint8Array([0x12, 0, 0, 0, ...size])), // Animation mit Transparenz
+        ...chunk("ANIM", new Uint8Array([0, 0, 0, 0, loops & 255, loops >> 8]))
+      ];
+      for (const f of frames) {
+        const b = new Uint8Array(await f.blob.arrayBuffer()), v = new DataView(b.buffer), data = [];
+        for (let o = 12; o + 8 <= b.length;) {
+          const end = o + 8 + v.getUint32(o + 4, true), id = String.fromCharCode(...b.subarray(o, o + 4));
+          if (["ALPH", "VP8 ", "VP8L"].includes(id)) data.push(b.subarray(o, end + end % 2));
+          o = end + end % 2;
+        }
+        parts.push(...chunk("ANMF", new Uint8Array([0, 0, 0, 0, 0, 0, ...size, ...u24(f.duration), 2]), ...data));
+      }
+      const all = new Blob(parts), head = chunk("RIFF", new Uint8Array(0))[0];
+      new DataView(head.buffer).setUint32(4, all.size + 4, true);
+      return new Blob([head, "WEBP", all], { type: "image/webp" });
+    }
+
+    async function compressAnimation(decoder, target) {
+      try {
+        const { frameCount: count, repetitionCount } = decoder.tracks.selectedTrack;
+        const encodeFrame = async (i, scale, quality) => {
+          const { image } = await decoder.decode({ frameIndex: i });
+          const canvas = drawScaled(image, scale, null, image.displayWidth, image.displayHeight);
+          const duration = Math.round((image.duration || 100000) / 1000);
+          image.close();
+          const blob = await encodeCanvas(canvas, "image/webp", quality);
+          return { blob, size: blob.size + 24, duration, width: canvas.width, height: canvas.height };
+        };
+        // Einstellungen an wenigen Bildern suchen, dann alle damit umwandeln
+        const step = Math.max(1, Math.floor(count / 4)), samples = [];
+        for (let i = 0; i < count && samples.length < 4; i += step) samples.push(i);
+        const loops = repetitionCount === Infinity ? 0 : Math.min(65535, repetitionCount + 1);
+        const first = (await decoder.decode({ frameIndex: 0 })).image;
+        const minScale = minScaleFor({ width: first.displayWidth, height: first.displayHeight });
+        first.close();
+        let goal = target * samples.length / count, out;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          const fit = await fitSize(async (scale, quality) => {
+            const all = [];
+            for (const i of samples) all.push(await encodeFrame(i, scale, quality));
+            return { size: all.reduce((n, f) => n + f.size, 0), scale, quality };
+          }, goal, minScale);
+          const frames = [];
+          for (let i = 0; i < count; i++) {
+            statusEl.textContent = `Bild ${i + 1}/${count} ...`;
+            frames.push(await encodeFrame(i, fit.scale, fit.quality));
+          }
+          out = await buildAnimatedWebp(frames, frames[0].width, frames[0].height, loops);
+          if (out.size <= target) break;
+          goal *= target / out.size * 0.95;
+        }
+        return out;
+      } finally {
+        decoder.close();
+      }
+    }
+
+    async function compressImage(file, src, target) {
+      const mime = MIME_TYPES[COMPRESS_EXT[src]];
+      if (["gif", "webp", "png"].includes(src)) {
+        const decoder = await openAnimation(file, src === "gif" ? "image/gif" : MIME_TYPES[src]);
+        if (decoder) return await compressAnimation(decoder, target);
+      }
+      const bg = mime === "image/jpeg" ? "#fff" : null;
+      return (await shrinkImage(await imageToCanvas(file, null, bg), mime, target, bg)).blob;
+    }
+
+    // PNG-Filter der Zeilen auflösen (PDF 7.4.4.4), liefert null, wenn die Länge nicht passt
+    function undoPngFilter(data, rowSize, height, bpp) {
+      if (data.length < (rowSize + 1) * height) return null;
+      const out = new Uint8Array(rowSize * height);
+      for (let y = 0; y < height; y++) {
+        const type = data[y * (rowSize + 1)], from = y * (rowSize + 1) + 1, to = y * rowSize;
+        for (let i = 0; i < rowSize; i++) {
+          const a = i >= bpp ? out[to + i - bpp] : 0, b = y ? out[to + i - rowSize] : 0, c = i >= bpp && y ? out[to + i - rowSize - bpp] : 0;
+          let add = 0;
+          if (type === 1) add = a;
+          else if (type === 2) add = b;
+          else if (type === 3) add = (a + b) >> 1;
+          else if (type === 4) {
+            const pa = Math.abs(b - c), pb = Math.abs(a - c), pc = Math.abs(a + b - 2 * c);
+            add = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+          }
+          out[to + i] = data[from + i] + add;
+        }
+      }
+      return out;
+    }
+
+    // Unkomprimiert gespeicherte Pixel (RGB oder Graustufen) in ein Canvas übertragen
+    function pixelsToCanvas(data, w, h, channels) {
+      const canvas = document.createElement("canvas");
+      canvas.width = w; canvas.height = h;
+      const ctx = canvas.getContext("2d"), img = ctx.createImageData(w, h);
+      for (let i = 0, o = 0; o < img.data.length; i += channels, o += 4) {
+        img.data[o] = data[i];
+        img.data[o + 1] = data[i + (channels === 3 ? 1 : 0)];
+        img.data[o + 2] = data[i + (channels === 3 ? 2 : 0)];
+        img.data[o + 3] = 255;
+      }
+      ctx.putImageData(img, 0, 0);
+      return canvas;
+    }
+
+    // Komprimiert nur die Bilder im PDF. Text, Schriften, Links und Formulare bleiben, wie sie sind.
+    async function compressPdf(file, target) {
+      const { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray, PDFRef } = PDFLib;
+      const N = k => PDFName.of(k);
+      let doc;
+      try {
+        doc = await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false, parseSpeed: 1500 });
+        if (!doc.getPageCount()) throw new Error("keine Seiten"); // pdf-lib überspringt Defektes stillschweigend
+      } catch (err) {
+        throw new Error(/encrypted/i.test(err.message) ? "Das PDF ist geschützt und lässt sich nicht komprimieren." : "Das PDF kann nicht gelesen werden.");
+      }
+      const context = doc.context, objects = context.enumerateIndirectObjects();
+      const channelsOf = cs => {
+        const kind = cs instanceof PDFArray ? cs.lookup(0) : cs;
+        if (kind === N("DeviceRGB") || kind === N("CalRGB")) return 3;
+        if (kind === N("DeviceGray") || kind === N("CalGray")) return 1;
+        return kind === N("ICCBased") ? cs.lookup(1).dict.lookup(N("N")).asNumber() : 0;
+      };
+
+      const masks = new Set(); // Masken brauchen exakte Graustufen und bleiben deshalb unverändert
+      for (const [ref, obj] of objects) {
+        if (obj instanceof PDFDict && obj.has(N("ByteRange"))) resultNote = "Die digitale Signatur im PDF ist dadurch nicht mehr gültig.";
+        if (!(obj instanceof PDFRawStream)) continue;
+        for (const k of ["SMask", "Mask"]) if (obj.dict.get(N(k)) instanceof PDFRef) masks.add(obj.dict.get(N(k)));
+        if (!obj.dict.has(N("Filter")) && !obj.dict.has(N("F")) && obj.dict.get(N("Type")) !== N("Metadata")) {
+          const packed = context.flateStream(obj.contents).contents;
+          if (packed.length >= obj.contents.length) continue;
+          obj.dict.set(N("Filter"), N("FlateDecode"));
+          context.assign(ref, PDFRawStream.of(obj.dict, packed));
+        }
+      }
+
+      const images = [];
+      for (const [ref] of objects) {
+        const obj = context.lookup(ref);
+        if (!(obj instanceof PDFRawStream) || obj.dict.get(N("Subtype")) !== N("Image") || masks.has(ref)) continue;
+        const dict = obj.dict, look = k => dict.lookup(N(k));
+        const soft = look("SMask");
+        if (look("ImageMask") || look("Decode") || look("Mask") instanceof PDFArray || soft?.dict.has(N("Matte"))) continue;
+        let filter = look("Filter");
+        if (filter instanceof PDFArray && filter.size() === 1) filter = filter.lookup(0);
+        let parms = look("DecodeParms");
+        if (parms instanceof PDFArray) parms = parms.lookup(0);
+        const isJpeg = filter === N("DCTDecode");
+        const channels = channelsOf(look("ColorSpace")), w = look("Width")?.asNumber(), h = look("Height")?.asNumber();
+        if (![1, 3].includes(channels) || !(w * h > 0) || look("BitsPerComponent")?.asNumber() !== 8) continue;
+        if (isJpeg ? parms instanceof PDFDict : filter !== N("FlateDecode")) continue;
+        images.push({ isJpeg, size: obj.contents.length, shrink: async goal => {
+          let img;
+          if (isJpeg) {
+            img = await createImageBitmap(new Blob([obj.contents], { type: "image/jpeg" }), { imageOrientation: "none", colorSpaceConversion: "none" });
+          } else {
+            let data = PDFLib.decodePDFRawStream(obj).decode();
+            const predictor = parms instanceof PDFDict ? parms.lookup(N("Predictor"))?.asNumber() ?? 1 : 1;
+            if (predictor >= 10) data = undoPngFilter(data, w * channels, h, channels);
+            if (!data || predictor === 2 || data.length < w * h * channels) return obj.contents.length;
+            img = pixelsToCanvas(data, w, h, channels);
+          }
+          const out = await shrinkImage(img, "image/jpeg", goal, "#fff");
+          if (out.size >= obj.contents.length) return obj.contents.length;
+          dict.set(N("Filter"), N("DCTDecode"));
+          dict.delete(N("DecodeParms"));
+          dict.set(N("Width"), context.obj(out.width));
+          dict.set(N("Height"), context.obj(out.height));
+          if (channels === 1) dict.set(N("ColorSpace"), N("DeviceRGB")); // der Browser schreibt immer farbige JPEGs
+          context.assign(ref, PDFRawStream.of(dict, new Uint8Array(await out.blob.arrayBuffer())));
+          return out.size;
+        } });
+      }
+      const save = () => doc.save({ updateFieldAppearances: false, addDefaultPage: false, objectsPerTick: 1500 });
+      // Unkomprimierte Pixel zuerst: Sie brauchen meist viel weniger als ihren Anteil
+      images.sort((a, b) => a.isJpeg - b.isJpeg);
+      const fixed = (await save()).length - images.reduce((n, i) => n + i.size, 0);
+      await shrinkAll(images, fixed, target);
+      return new Blob([await save()], { type: MIME_TYPES.pdf });
+    }
+
+    // Komprimiert die Bilder im Word-Dokument, der Text bleibt unverändert
+    async function compressDocx(file, target) {
+      const zip = await JSZip.loadAsync(await file.arrayBuffer());
+      const pack = () => zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx, compression: "DEFLATE", compressionOptions: { level: 9 } });
+      const types = await zip.file("[Content_Types].xml").async("string");
+      const images = [];
+      for (const entry of zip.file(/^word\/media\/[^/]+\.(png|jpe?g)$/i)) {
+        const bytes = await entry.async("uint8array"), isPng = /\.png$/i.test(entry.name);
+        if (isPng && types.includes(`"/${entry.name}"`)) continue; // Typ ist einzeln festgelegt
+        images.push({ size: bytes.length, shrink: async goal => {
+          const img = await createImageBitmap(new Blob([bytes], { type: isPng ? "image/png" : "image/jpeg" }), { imageOrientation: "none" });
+          if (isPng) {
+            const px = drawScaled(img, 1).getContext("2d").getImageData(0, 0, img.width, img.height).data;
+            for (let i = 3; i < px.length; i += 4) if (px[i] < 255) return bytes.length; // JPG kann keine Transparenz
+          }
+          const out = await shrinkImage(img, "image/jpeg", goal, "#fff");
+          if (out.size >= bytes.length) return bytes.length;
+          if (!isPng) { zip.file(entry.name, out.blob.arrayBuffer()); return out.size; }
+          // Aus PNG wird JPG: neuer Name, Verweise und Dateityp anpassen
+          const short = entry.name.slice("word/".length);
+          zip.remove(entry.name);
+          zip.file(entry.name + ".jpg", out.blob.arrayBuffer());
+          for (const rel of zip.file(/\.rels$/)) zip.file(rel.name, (await rel.async("string")).replaceAll(`${short}"`, `${short}.jpg"`));
+          const xml = await zip.file("[Content_Types].xml").async("string");
+          if (!/Extension="jpg"/i.test(xml)) zip.file("[Content_Types].xml", xml.replace(/<Types[^>]*>/, '$&<Default Extension="jpg" ContentType="image/jpeg"/>'));
+          return out.size;
+        } });
+      }
+      const fixed = (await pack()).size - images.reduce((n, i) => n + i.size, 0);
+      await shrinkAll(images, fixed, target);
+      return await pack();
+    }
+
+    // Rundet die Zahlen eines Pfads. steps: So viele Stufen bleiben über die Größe des Pfads erhalten.
+    function roundPath(d, steps) {
+      if (/a/i.test(d)) return d; // Bögen enthalten Schalter ohne Trennzeichen
+      const number = /-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi;
+      const max = (d.match(number) || []).reduce((n, v) => Math.max(n, Math.abs(v)), 0);
+      if (!max) return d;
+      const digits = Math.min(10, Math.max(0, Math.ceil(Math.log10(steps / max))));
+      return d.replace(number, (v, at) => {
+        const out = String(Number(Number(v).toFixed(digits)));
+        if (out.length >= v.length) return v;
+        return /[\d.]/.test(d[at - 1] || "") && !out.startsWith("-") ? " " + out : out;
+      });
+    }
+
+    // Entfernt Kommentare und Leerraum, rundet Pfade und komprimiert eingebettete Bilder
+    async function compressSvg(file, target) {
+      const doc = new DOMParser().parseFromString(await file.text(), "image/svg+xml");
+      if (doc.querySelector("parsererror")) throw new Error("Das SVG ist beschädigt.");
+      const walker = doc.createTreeWalker(doc, 0x4 | 0x80), junk = []; // Text und Kommentare
+      while (walker.nextNode()) {
+        const n = walker.currentNode;
+        if (n.nodeType === 8 || (!n.data.trim() && !n.parentNode.closest("text,style,script,foreignObject,title,desc"))) junk.push(n);
+      }
+      junk.push(...doc.querySelectorAll("metadata"));
+      junk.forEach(n => n.remove());
+      const result = () => new Blob([new XMLSerializer().serializeToString(doc)], { type: MIME_TYPES.svg });
+
+      const paths = [...doc.querySelectorAll("path[d]")].map(e => [e, e.getAttribute("d")]);
+      const round = steps => paths.forEach(([e, d]) => e.setAttribute("d", roundPath(d, steps)));
+      for (const steps of [100000, 10000, 3000]) if (result().size > target) round(steps);
+
+      const images = [];
+      for (const e of doc.querySelectorAll("image[width][height]")) for (const attr of ["href", "xlink:href"]) {
+        const url = e.getAttribute(attr) || "", [, type] = url.match(/^data:image\/(png|jpe?g|webp);base64,/) || [];
+        if (!type) continue;
+        images.push({ size: url.length, shrink: async goal => {
+          const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1).replace(/\s/g, "")), c => c.charCodeAt(0));
+          const mime = /^jp/.test(type) ? "image/jpeg" : "image/webp";
+          const { blob } = await shrinkImage(await createImageBitmap(new Blob([bytes], { type: `image/${type}` })), mime, goal * 0.74); // Base64 braucht ein Drittel mehr
+          const short = `data:${mime};base64,${toBase64(new Uint8Array(await blob.arrayBuffer()))}`;
+          if (short.length < url.length) e.setAttribute(attr, short);
+          return Math.min(short.length, url.length);
+        } });
+      }
+      await shrinkAll(images, result().size - images.reduce((n, i) => n + i.size, 0), target);
+      return result();
+    }
+
+    // Erst bei Bedarf laden, die Bibliothek ist groß
+    let mediabunny = null;
+    function loadMediabunny() {
+      return mediabunny ||= new Promise((resolve, reject) => {
+        const s = document.createElement("script");
+        s.src = "./lib/mediabunny.min.js";
+        s.onload = () => resolve(window.Mediabunny);
+        s.onerror = () => { mediabunny = null; s.remove(); reject(new Error("Video-Modul konnte nicht geladen werden.")); };
+        document.head.append(s);
+      });
+    }
+
+    // Verteilt die Zielgröße auf Bild und Ton und wählt die Auflösung, die zur Bitrate passt
+    function planVideo({ duration, width, height, fps, audioBitrate }, target) {
+      const total = target * 8 / duration * 0.97; // etwas Platz für die Verwaltungsdaten
+      const audio = Math.min(audioBitrate, Math.max(24000, Math.min(128000, total * 0.12)));
+      const video = Math.max(20000, total - audio);
+      const wanted = Math.sqrt(video / (0.06 * fps * width * height)); // 0,06 Bit je Pixel sehen mit H.264 noch gut aus
+      const scale = Math.min(1, Math.max(wanted, 240 / Math.max(width, height)));
+      const even = n => Math.max(2, Math.round(n * scale / 2) * 2);
+      return { audio: Math.round(audio), video: Math.round(video), width: even(width), height: even(height) };
+    }
+
+    let activeVideo = null;
+    async function compressVideo(file, target) {
+      if (typeof VideoEncoder === "undefined") throw new Error("Dieses Gerät kann keine Videos komprimieren.");
+      const job = activeVideo = { canceled: false, cancel() { this.canceled = true; this.conversion?.cancel(); } };
+      const check = () => { if (job.canceled) throw new Error("Abgebrochen."); };
+      cancelBtn.style.display = "block";
+      let input;
+      try {
+        const M = await loadMediabunny();
+        input = new M.Input({ source: new M.BlobSource(file), formats: M.ALL_FORMATS });
+        if (!await input.canRead()) throw new Error("Das Video kann nicht gelesen werden.");
+        const track = await input.getPrimaryVideoTrack(), sound = await input.getPrimaryAudioTrack();
+        if (!track) throw new Error("Die Datei enthält kein Video.");
+        const width = await track.getDisplayWidth(), height = await track.getDisplayHeight();
+        const audioBitrate = sound ? (await sound.computePacketStats()).averageBitrate : 0;
+        const fps = (await track.computePacketStats(200)).averagePacketRate || 30;
+        const plan = planVideo({ duration: await input.computeDuration() || 1, width, height, fps, audioBitrate }, target);
+        check();
+
+        // Ton nur neu kodieren, wenn er kleiner werden muss. AAC spielt überall ab, Opus ist der Ersatz.
+        let audio = {};
+        if (sound && plan.audio < audioBitrate * 0.9) {
+          const quality = new M.Quality({ bitrate: plan.audio });
+          const codec = await M.getFirstEncodableAudioCodec(["aac", "opus"],
+            { numberOfChannels: await sound.getNumberOfChannels(), sampleRate: await sound.getSampleRate(), quality });
+          if (codec) audio = { codec, quality, forceTranscode: true };
+        }
+        const output = new M.Output({ format: new M.Mp4OutputFormat({ fastStart: "in-memory" }), target: new M.BufferTarget() });
+        const conversion = job.conversion = await M.Conversion.init({
+          input, output, tracks: "primary", audio,
+          video: { codec: "avc", quality: new M.Quality({ bitrate: plan.video }), forceTranscode: true,
+            ...(plan.width < width ? { width: plan.width, height: plan.height, fit: "fill" } : {}) }
+        });
+        // Nie stillschweigend Bild oder Ton weglassen
+        if (!conversion.isValid || conversion.discardedTracks.length) throw new Error("Dieses Gerät kann das Videoformat nicht verarbeiten.");
+        conversion.onProgress = p => { statusEl.textContent = `Video wird komprimiert: ${Math.floor(p * 100)} % (App geöffnet lassen)`; };
+        check();
+        await conversion.execute();
+        return new Blob([output.target.buffer], { type: MIME_TYPES.mp4 });
+      } catch (err) {
+        check();
+        throw err;
+      } finally {
+        input?.dispose();
+        if (activeVideo === job) { activeVideo = null; cancelBtn.style.display = "none"; }
+      }
+    }
+
+    async function compressFile(file, src, percent) {
+      const target = file.size * (1 - percent / 100);
+      let out;
+      if (src === "pdf") out = await compressPdf(file, target);
+      else if (src === "docx") out = await compressDocx(file, target);
+      else if (src === "svg") out = await compressSvg(file, target);
+      else if (VIDEO_FORMATS.includes(src)) out = await compressVideo(file, target);
+      else out = await compressImage(file, src, target);
+      const isDocument = ["pdf", "docx", "svg"].includes(src);
+      if (out.size >= file.size) throw new Error(isDocument && percent
+        ? "Die Datei lässt sich nicht verkleinern, weil sie keine passenden Bilder enthält."
+        : "Mit dieser Einstellung wird die Datei nicht kleiner. Erhöhe die Komprimierung oder behalte das Original.");
+      if (out.size > target * 1.05) {
+        const why = isDocument ? "Nur Bilder lassen sich stärker komprimieren, der übrige Inhalt bleibt erhalten." : "Mehr gibt diese Datei nicht her.";
+        resultNote = `Kleiner ging es nicht: ${why} ${resultNote}`.trim();
+      }
+      return out;
+    }
+
     async function buildOutputBlob(target) {
       const src = detectedFormat;
       const quality = Number(qualityRange.value) / 100;
 
+      if (target === "compress") return await compressFile(currentFile, src, Number(compressRange.value));
+
       if (target === "zip") {
         const zip = new JSZip();
         zip.file(currentFile.name, await currentFile.arrayBuffer());
-        return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.zip });
+        return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.zip, compression: "DEFLATE", compressionOptions: { level: 9 } });
       }
 
       if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(src)) {
@@ -1070,7 +1603,7 @@ ${pageText}
       throw new Error(`Konvertierung ${src} -> ${target} wird nicht unterstützt.`);
     }
 
-    function updateResultUI(blob, filename) {
+    function updateResultUI(blob, filename, before = 0) {
       if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
       lastOutputBlob = blob;
       lastOutputName = filename;
@@ -1079,7 +1612,9 @@ ${pageText}
       directDownloadLink.href = lastObjectUrl;
       directDownloadLink.download = filename;
       directDownloadLink.textContent = `Download: ${filename}`;
-      resultTitle.textContent = `Fertig (${formatSize(blob.size)})`;
+      resultTitle.textContent = before
+        ? `Fertig (${formatSize(blob.size)} statt ${formatSize(before)}, ${Math.floor((1 - blob.size / before) * 100)} % kleiner)`
+        : `Fertig (${formatSize(blob.size)})`;
       resultBox.style.display = "block";
 
       const testFile = new File([blob], filename, { type: blob.type });
@@ -1094,15 +1629,18 @@ ${pageText}
     // Android-App (Capacitor): Datei in den Cache schreiben und über das Android-Teilen-Menü speichern/senden
     const isNative = () => !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
     // Zwischendateien liegen in einem eigenen Cache-Ordner, der vor jeder Ausgabe geleert wird
-    const EXPORT_DIR = "export";
+    const EXPORT_DIR = "export", EXPORT_CHUNK = 3 * 1024 * 1024;
     const clearExports = () => window.Capacitor.Plugins.Filesystem
       .rmdir({ path: EXPORT_DIR, directory: "CACHE", recursive: true }).catch(() => {}); // Ordner fehlt noch
     async function writeToCache(blob, filename) {
       await clearExports();
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      let bin = "";
-      for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
-      return (await window.Capacitor.Plugins.Filesystem.writeFile({ path: `${EXPORT_DIR}/${filename}`, data: btoa(bin), directory: "CACHE", recursive: true })).uri;
+      const { Filesystem } = window.Capacitor.Plugins, path = `${EXPORT_DIR}/${filename}`;
+      // In Blöcken übergeben, ein ganzes Video auf einmal sprengt den Speicher.
+      // Die Blockgröße ist durch 3 teilbar, damit jeder Block für sich gültiges Base64 ist.
+      const part = async i => toBase64(new Uint8Array(await blob.slice(i, i + EXPORT_CHUNK).arrayBuffer()));
+      const { uri } = await Filesystem.writeFile({ path, data: await part(0), directory: "CACHE", recursive: true });
+      for (let i = EXPORT_CHUNK; i < blob.size; i += EXPORT_CHUNK) await Filesystem.appendFile({ path, data: await part(i), directory: "CACHE" });
+      return uri;
     }
     // Nach dem Teilen nicht sofort löschen: Die Ziel-App liest die Datei vielleicht noch
     async function nativeShare(blob, filename) {
@@ -1129,7 +1667,8 @@ ${pageText}
     const hasPicker = () => !isNative() && typeof window.showSaveFilePicker === "function";
     function updateSaveButtons() {
       const show = (el, on) => { el.style.display = on ? "block" : "none"; };
-      convertBtn.textContent = isNative() ? "Konvertieren" : "Konvertieren & Downloaden";
+      const verb = targetSelect.value === "compress" ? "Komprimieren" : "Konvertieren";
+      convertBtn.textContent = isNative() ? verb : `${verb} & Downloaden`;
       show(saveAsBtn, hasPicker());
       show(directDownloadLink, !isNative());
       show(resultSaveAsBtn, isNative() || hasPicker());
@@ -1137,8 +1676,8 @@ ${pageText}
     updateSaveButtons();
     if (isNative()) clearExports();
 
-    function triggerDownload(blob, filename) {
-      updateResultUI(blob, filename);
+    function triggerDownload(blob, filename, before) {
+      updateResultUI(blob, filename, before);
       const a = document.createElement("a");
       a.href = lastObjectUrl;
       a.download = filename;
@@ -1181,36 +1720,39 @@ ${pageText}
       if (!currentFile || !detectedFormat) return;
       const target = targetSelect.value, src = detectedFormat;
       const baseName = currentFile.name.replace(/\.[^/.]+$/, "");
-      let outName = `${baseName}.${target}`;
-      forceExt = null;
+      const compress = target === "compress", ext = compress ? COMPRESS_EXT[src] : target;
+      let outName = `${baseName}${compress ? "_komprimiert" : ""}.${ext}`;
+      forceExt = null; resultNote = "";
       let handle = null;
       // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
       if (useFolderPicker && hasPicker() && !(src === "pdf" && (target === "png" || target === "jpg"))) {
         try {
           handle = await window.showSaveFilePicker({ suggestedName: outName,
-            types: [{ description: target.toUpperCase() + "-Datei", accept: { [MIME_TYPES[target]]: ["." + target] } }] });
+            types: [{ description: ext.toUpperCase() + "-Datei", accept: { [MIME_TYPES[ext]]: ["." + ext] } }] });
         } catch (err) {
           if (err && err.name === "AbortError") { statusEl.textContent = "Speichern abgebrochen."; return; }
         }
       }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
-      statusEl.textContent = "Wird konvertiert...";
+      statusEl.textContent = compress ? "Wird komprimiert..." : "Wird konvertiert...";
+      const before = compress ? currentFile.size : 0;
       try {
         const outBlob = await buildOutputBlob(target);
         if (forceExt) outName = `${baseName}.${forceExt}`;
-        updateResultUI(outBlob, outName);
-        showPreview(resultPreview, "Nachher", outBlob, forceExt || target);
+        updateResultUI(outBlob, outName, before);
+        showPreview(resultPreview, "Nachher", outBlob, forceExt || ext);
         if (handle) {
           const w = await handle.createWritable(); await w.write(outBlob); await w.close();
           statusEl.textContent = `Gespeichert: ${handle.name}`;
         } else if (isNative()) {
           statusEl.textContent = `Fertig: ${outName}`;
         } else {
-          triggerDownload(outBlob, outName);
-          statusEl.textContent = useFolderPicker ? "Ordnerwahl hier nicht verfügbar – Download gestartet (oder „Teilen“ nutzen)." : `Konvertiert: ${outName}`;
+          triggerDownload(outBlob, outName, before);
+          statusEl.textContent = useFolderPicker ? "Ordnerwahl hier nicht verfügbar – Download gestartet (oder „Teilen“ nutzen)." : `${compress ? "Komprimiert" : "Konvertiert"}: ${outName}`;
         }
+        if (resultNote) statusEl.textContent += `. ${resultNote}`;
       } catch (err) {
-        statusEl.textContent = `Fehler: ${err.message || err}`;
+        statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
       } finally {
         convertBtn.disabled = false; saveAsBtn.disabled = false;
       }

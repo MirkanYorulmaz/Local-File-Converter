@@ -13,7 +13,8 @@ function native(opts = {}) {
       if (o.path !== 'export' || o.directory !== 'CACHE' || !o.recursive) throw new Error('falscher Ordner');
       if (!n.cache.size) throw new Error('Directory does not exist');
       n.cache.clear();
-    }, writeFile: async o => { n.writes.push(o); n.cache.add(o.path); return { uri: 'file:///cache/' + o.path }; } },
+    }, writeFile: async o => { n.writes.push(o); n.cache.add(o.path); return { uri: 'file:///cache/' + o.path }; },
+      appendFile: async o => { n.writes.push(o); } },
     Share: { share: async o => {
       if (opts.cancel) throw new Error('Share canceled');
       if (opts.fail) throw new Error('kaputt');
@@ -101,10 +102,15 @@ test('Android: App-Start leert die Zwischendateien', async () => {
 });
 test('Android: große Dateien werden vollständig (in Blöcken) kodiert', async () => {
   native();
-  const big = Buffer.alloc(100000, 'ab');
+  const big = Buffer.alloc(7 * 1024 * 1024, 'abc defg');
   await h.run(h.file(big, 'gross.txt'), 'md');
-  await click('shareBtn');
-  assert.deepEqual(Buffer.from(h.st.native.writes[0].data, 'base64'), big);
+  h.el('shareBtn').click();
+  for (let i = 0; i < 200 && !h.st.native.shares.length; i++) await h.tick();
+  const { writes, shares } = h.st.native;
+  assert.equal(writes.length, 3);
+  assert.ok(writes.every(w => w.path === 'export/gross.md' && w.directory === 'CACHE'));
+  assert.ok(Buffer.concat(writes.map(w => Buffer.from(w.data, 'base64'))).equals(big));
+  assert.equal(shares[0].url, 'file:///cache/export/gross.md');
 });
 test('Capacitor im Web (nicht nativ): normaler Download', async () => {
   native({ web: true });
