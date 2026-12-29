@@ -1183,7 +1183,7 @@ ${pageText}
 
     // ---------- Vorschau ----------
     // Große Dateien werden nur angeschnitten oder gar nicht angezeigt, damit das Handy nicht hängt
-    const PREVIEW_TEXT = 64 * 1024, PREVIEW_HTML = 2 * 1024 * 1024, PREVIEW_ZIP = 50 * 1024 * 1024;
+    const PREVIEW_TEXT = 64 * 1024, PREVIEW_HTML = 2 * 1024 * 1024, PREVIEW_ZIP = 50 * 1024 * 1024, PREVIEW_UNZIPPED = 100 * 1024 * 1024;
     const PREVIEW_ROWS = 50, PREVIEW_COLS = 20;
 
     function el(tag, className, text) {
@@ -1269,6 +1269,21 @@ ${pageText}
       });
     }
 
+    // Wird der Inhalt entpackt größer als max? Zählt beim Entpacken mit, denn die Größenangaben im ZIP können lügen.
+    async function unzipsTo(blob, max) {
+      if (blob.size > PREVIEW_ZIP) return true;
+      let total = 0;
+      for (const entry of Object.values((await JSZip.loadAsync(blob)).files)) {
+        if (!entry.dir) await new Promise((resolve, reject) => {
+          const stream = entry.internalStream("uint8array");
+          stream.on("data", chunk => { total += chunk.length; if (total > max) { stream.pause(); resolve(); } })
+            .on("error", reject).on("end", resolve).resume();
+        });
+        if (total > max) return true;
+      }
+      return false;
+    }
+
     async function previewZip(blob, setInfo) {
       if (blob.size > PREVIEW_ZIP) throw new Error("ZIP zu groß");
       const files = Object.values((await JSZip.loadAsync(blob)).files).filter(f => !f.dir);
@@ -1288,6 +1303,7 @@ ${pageText}
       if (fmt === "pdf") return await previewPdf(blob, setInfo);
       if (fmt === "zip") return await previewZip(blob, setInfo);
       if (fmt === "docx") {
+        if (await unzipsTo(blob, PREVIEW_UNZIPPED)) throw new Error("Dokument zu groß für die Vorschau");
         setInfo("Layout kann in Word abweichen");
         return previewFrame(wrapHtml((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value));
       }

@@ -189,3 +189,21 @@ test('#63 Hinweis, wenn das Ergebnis beim Öffnen Inhalte aus dem Internet lädt
     assert.equal(note.test(status()), expected, inner);
   }
 });
+test('#65 DOCX-Vorschau bricht bei riesigem Inhalt ab, normale Dokumente bleiben sichtbar', async () => {
+  const zip = new JSZip();
+  zip.file('word/document.xml', Buffer.alloc(120 * 1024 * 1024, 32));
+  const bomb = await zip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
+  assert.ok(bomb.length < 1024 * 1024);
+  let parsed = 0;
+  const convert = h.win.mammoth.convertToHtml;
+  h.win.mammoth.convertToHtml = (...a) => { parsed++; return convert(...a); };
+  const settled = async () => { for (let i = 0; i < 1000 && /wird geladen/.test(h.el('previewBox').textContent); i++) await h.tick(10); };
+  await h.pick(h.file(bomb, 'bombe.docx')); await settled();
+  assert.match(h.el('previewBox').textContent, /Keine Vorschau möglich/);
+  assert.equal(parsed, 0);
+  await h.pick(await h.sample('docx')); await settled();
+  assert.equal(parsed, 1);
+  assert.ok(h.el('previewBox').querySelector('iframe'));
+  const big = h.file('x', 'a.docx'); Object.defineProperty(big, 'size', { value: 60 * 1024 * 1024 });
+  assert.equal(await h.win.unzipsTo(big, 1), true);
+});
