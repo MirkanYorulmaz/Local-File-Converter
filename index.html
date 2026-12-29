@@ -1030,6 +1030,8 @@ ${pageText}
       pdf.registerFontkit(fontkit);
       _fontBytes = _fontBytes || await (await fetch("./lib/DejaVuSans.ttf")).arrayBuffer();
       const font = await pdf.embedFont(_fontBytes, { subset: true });
+      const known = new Set(font.getCharacterSet()), missing = new Set(plainText.match(/[^\s\p{C}\p{M}]/gu)?.filter(c => !known.has(c.codePointAt(0))));
+      if (missing.size) resultNote = `Diese Zeichen fehlen in der Schrift und damit im PDF: ${[...missing].slice(0, 10).join(" ")}${missing.size > 10 ? " …" : ""}`;
       const size = 11, lh = 15, m = 50, maxW = 595 - 2 * m;
       let page = pdf.addPage([595, 842]), y = 842 - m;
       const wd = t => font.widthOfTextAtSize(t, size);
@@ -2466,7 +2468,11 @@ ${pageText}
         await step(item);
         let blob = item.file;
         if (IMAGE_FORMATS.includes(item.fmt)) blob = await imageToPdfBlob(item.file);
-        else if (item.fmt !== "pdf") blob = await textToPdfBlob(await textOf(item));
+        else if (item.fmt !== "pdf") {
+          resultNote = "";
+          blob = await textToPdfBlob(await textOf(item));
+          if (resultNote) notes.add(`${resultNote} (${item.file.name}).`);
+        }
         if (["docx", "html", "md"].includes(item.fmt)) notes.add("Aus Word-, HTML- und Markdown-Dateien wurde nur der Text übernommen.");
         const doc = await loadPdf(blob, "zusammenschneiden");
         if (doc.catalog.has(PDFLib.PDFName.of("AcroForm"))) notes.add("Formulare und digitale Signaturen funktionieren im neuen PDF nicht mehr.");

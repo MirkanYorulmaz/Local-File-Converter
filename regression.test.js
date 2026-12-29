@@ -57,3 +57,16 @@ test('#49 PDF → TXT fügt zwischen Textstücken keine Leerzeichen ein', async 
   h.st.pdfPages = [[{ str: 'Rech' }, { str: 'nung' }, { str: ' ' }, { str: 'Nr. 5', hasEOL: true }, { str: 'Zeile zwei' }]];
   assert.equal(await text(await h.convert(await h.sample('pdf'), 'txt')), '--- Seite 1 ---\nRechnung Nr. 5\nZeile zwei');
 });
+test('#51 Text → PDF nennt Zeichen, die der Schrift fehlen, auch beim Zusammenschneiden', async () => {
+  await h.run(h.file('Hallo 你好 äß€ Привет', 'a.txt'), 'pdf');
+  assert.match(status(), /Diese Zeichen fehlen in der Schrift und damit im PDF: 你 好$/);
+  await h.run(h.file('Hallo äß€\tПривет\n', 'b.txt'), 'pdf');
+  assert.doesNotMatch(status(), /fehlen/);
+  await h.run(h.file('一二三四五六七八九十百', 'c.txt'), 'pdf');
+  assert.match(status(), /九 十 …$/);
+  await h.win.switchMode('merge');
+  await h.win.handleFiles([h.file('gut', 'd.txt')]);
+  h.el('targetFormat').value = 'pdf';
+  await h.win.runConversion(false);
+  assert.match(status(), /fehlen in der Schrift.*\(c\.txt\)\./);
+});
