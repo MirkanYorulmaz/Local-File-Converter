@@ -1106,6 +1106,22 @@ ${pageText}
     // Entfernt alles, was beim Öffnen der erzeugten HTML-Datei Code ausführen könnte.
     // SANITIZE_DOM würde Sprungmarken wie id="links" löschen und schützt nur Seiten mit eigenen Skripten.
     const cleanHtml = h => DOMPurify.sanitize(h, { ADD_ATTR: ["target"], ALLOW_UNKNOWN_PROTOCOLS: true, SANITIZE_DOM: false });
+    // Lädt der Inhalt beim Öffnen etwas von fremden Servern? Links zählen nicht, sie laden erst nach dem Antippen.
+    const REMOTE_NOTE = "Die Datei lädt beim Öffnen Bilder oder Stile aus dem Internet, so war es schon im Original.";
+    function loadsRemote(root) {
+      const remote = /^\s*(?:https?:)?\/\//i, css = /(?:url\(|@import)\s*["']?\s*(?:https?:)?\/\//i;
+      return [...root.querySelectorAll("*")].some(e => {
+        const attr = name => e.getAttribute(name) || "", tag = e.localName.toLowerCase();
+        return ["src", "poster", "background"].some(a => remote.test(attr(a))) || attr("srcset").split(",").some(s => remote.test(s))
+          || (/^(image|feimage)$/.test(tag) && (remote.test(attr("href")) || remote.test(attr("xlink:href"))))
+          || css.test(attr("style")) || (tag === "style" && css.test(e.textContent));
+      });
+    }
+    // Fertige HTML-Datei aus bereinigtem Inhalt
+    function htmlDocument(body) {
+      if (loadsRemote(new DOMParser().parseFromString(body, "text/html"))) resultNote = REMOTE_NOTE;
+      return wrapHtml(body);
+    }
     // Nur der reine Text wird weiterverwendet, deshalb darf außer Skripten und Stilen kein Inhalt verloren gehen
     const htmlToText = h => {
       const body = DOMPurify.sanitize(h, { RETURN_DOM: true, SAFE_FOR_XML: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] });
@@ -1751,6 +1767,7 @@ ${pageText}
       const { svg, active } = cleanSvg(await readText(file));
       if (!svg) throw new Error("Das SVG ist beschädigt.");
       if (active) resultNote = "⚠️ Aus dem SVG wurden Skripte oder eingebettetes HTML entfernt. Prüfe, ob es noch richtig aussieht.";
+      if (loadsRemote(svg)) resultNote = `${resultNote} ${REMOTE_NOTE}`.trim();
       const walker = svg.ownerDocument.createTreeWalker(svg, 0x4), junk = []; // nur Text
       while (walker.nextNode()) {
         const n = walker.currentNode;
@@ -1966,7 +1983,7 @@ ${pageText}
         if (target === "html" || target === "md") {
           const h = (await mammoth.convertToHtml({ arrayBuffer: ab })).value;
           return target === "html"
-            ? new Blob([wrapHtml(cleanHtml(h))], { type: "text/html;charset=utf-8" })
+            ? new Blob([htmlDocument(cleanHtml(h))], { type: "text/html;charset=utf-8" })
             : new Blob([htmlToMd(h)], { type: "text/markdown;charset=utf-8" });
         }
         return new Blob([(await mammoth.extractRawText({ arrayBuffer: ab })).value], { type: "text/plain;charset=utf-8" });
@@ -1990,7 +2007,7 @@ ${pageText}
           html = "<pre>" + escapeHtml(text) + "</pre>";
         } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
         if (text === undefined) text = htmlToText(html);
-        if (target === "html") return T(wrapHtml(src === "md" ? cleanHtml(html) : html), "text/html");
+        if (target === "html") return T(src === "md" ? htmlDocument(cleanHtml(html)) : wrapHtml(html), "text/html");
         if (target === "md") return T(src === "html" ? htmlToMd(html) : text, "text/markdown");
         if (target === "docx") return await textToDocxBlob(text);
         if (target === "pdf") return await textToPdfBlob(text);

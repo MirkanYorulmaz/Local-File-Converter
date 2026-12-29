@@ -173,3 +173,19 @@ test('#62 HTML → MD übernimmt keine Skripte, Stile und javascript:-Links', as
   assert.match(md, /^# T\n\nböse \[gut\]\(https:\/\/example\.com\/a\) \*\*fett\*\*/);
   assert.match(md, /<script>x<\/script>/); // Beispielcode im Text bleibt
 });
+test('#63 Hinweis, wenn das Ergebnis beim Öffnen Inhalte aus dem Internet lädt', async () => {
+  const note = /aus dem Internet/;
+  for (const md of ['![x](https://example.com/x.png)', '<img srcset="a.png 1x, //example.com/b.png 2x">', '<p style="background:url(https://example.com/x)">y</p>']) {
+    await h.run(h.file(md, 'a.md'), 'html');
+    assert.match(status(), note, md);
+  }
+  for (const md of ['[Link](https://example.com)', '`<img src="https://example.com/x.png">`', '![x](data:image/png;base64,AAAA)']) {
+    await h.run(h.file(md, 'b.md'), 'html');
+    assert.doesNotMatch(status(), note, md);
+  }
+  const svg = inner => h.file(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"><!--${'x'.repeat(500)}-->${inner}</svg>`, 'a.svg');
+  for (const [inner, expected] of [['<image href="https://example.com/t.png"/>', true], ['<style>@import "https://example.com/x.css";</style><path d="M0 0"/>', true], ['<path d="M0 0"/>', false]]) {
+    await h.run(svg(inner), 'compress');
+    assert.equal(note.test(status()), expected, inner);
+  }
+});
