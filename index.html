@@ -1052,6 +1052,9 @@ ${pageText}
     // partial: Der Text ist nur ein Ausschnitt und darf mitten in einem Zeichen enden
     const readText = async (f, partial = false) => {
       const buf = await f.arrayBuffer();
+      const [a, b] = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+      const utf16 = a === 0xff && b === 0xfe ? "utf-16le" : a === 0xfe && b === 0xff ? "utf-16be" : null;
+      if (utf16) return new TextDecoder(utf16).decode(buf, { stream: partial });
       let t;
       try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf, { stream: partial }); }
       catch { t = new TextDecoder("windows-1252").decode(buf); }

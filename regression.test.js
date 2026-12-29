@@ -42,3 +42,9 @@ test('#46 Text → PDF: lange Zeichenketten sind schnell umbrochen und bleiben v
   assert.equal(lines.join('').replace(/ /g, ''), `${long}kurz${smile}`);
   for (const l of lines) assert.ok(l.isWellFormed(), 'Emoji zerteilt');
 });
+test('#47 UTF-16 mit BOM wird in beiden Byte-Reihenfolgen erkannt', async () => {
+  const le = Buffer.from('\ufeffGröße;Wert\n1;2', 'utf16le'), be = Buffer.from(le).swap16();
+  for (const bytes of [le, be]) assert.equal(await text(await h.convert(h.file(bytes, 'a.csv'), 'txt')), 'Größe\tWert\n1\t2');
+  assert.equal(await h.get('readText')(h.file(le.subarray(0, 7), 'a.txt'), true), 'Gr'); // Ausschnitt endet mitten im Zeichen
+  for (const short of ['', 'x']) assert.equal(await h.get('readText')(h.file(short, 'a.txt')), short);
+});
