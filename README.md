@@ -74,6 +74,13 @@ Ab zwei Dateien entsteht eine Warteschlange (`runQueue` in `index.html`). Sie ar
 ## Vorschau
 Vor dem Konvertieren erscheint die Quelldatei, danach das Ergebnis (`showPreview` in `index.html`). Dateiinhalte sind nicht vertrauenswürdig: HTML und DOCX laufen in einem `iframe` mit leerer `sandbox`, alles andere wird als Text, Tabelle, Bild oder Canvas eingefügt. Große Dateien werden nur angeschnitten. „Zurück“ schließt in der App zuerst die Großansicht (`android-src/MainActivity.java`).
 
+## Änderungen am Skript
+Die Content-Security-Policy erlaubt in der Seite nur das eigene Skript, erkannt am Hash. Nach jeder Änderung am Skript in `index.html`:
+```
+npm run csp
+```
+Ohne diesen Schritt startet die App nicht. `npm test` prüft, ob der Hash stimmt.
+
 ## Tests
 ```
 npm install      # einmalig (jsdom, Istanbul, playwright-core)

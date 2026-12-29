@@ -487,3 +487,13 @@ test('#50 Chrome: Text aus asiatischen PDFs mit vordefinierter CMap', opts, asyn
   assert.match((await convert('cn.pdf', pdf, 'txt')).toString(), /你好/);
   assert.match(await page.evaluate(() => new CMapReader().fetch({ name: 'gibt-es-nicht' }).catch(e => e.message)), /fehlt/);
 });
+test('#64 Chrome: eingeschleuste Skripte und Ereignisse laufen auf der Seite nicht', opts, async () => {
+  const ran = await page.evaluate(async () => {
+    const s = document.createElement('script'); s.textContent = 'window.eingeschleust = 1'; document.body.append(s);
+    const d = document.createElement('div'); d.innerHTML = '<img src="data:," onerror="window.eingeschleust = 2">'; document.body.append(d);
+    await new Promise(r => setTimeout(r, 200));
+    return window.eingeschleust;
+  });
+  assert.equal(ran, undefined);
+  assert.ok(problems.some(p => /Content Security Policy/.test(p)));
+});
