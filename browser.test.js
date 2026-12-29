@@ -476,3 +476,14 @@ test('#49 Chrome: Text aus PDFs hat nur die sichtbaren Leerzeichen', opts, async
   p.drawText('Nr. 5', { x: 50 + all, y, size, font }); p.drawText('Zeile zwei', { x: 50, y: 480, size, font });
   assert.equal((await convert('r.pdf', Buffer.from(await doc.save()), 'txt')).toString(), '--- Seite 1 ---\nRechnung Nr. 5\nZeile zwei');
 });
+test('#50 Chrome: Text aus asiatischen PDFs mit vordefinierter CMap', opts, async () => {
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    '<</Length 38>>stream\nBT /F1 20 Tf 20 100 Td <4F60597D> Tj ET\nendstream',
+    '<</Type/Font/Subtype/Type0/BaseFont/STSong-Light/Encoding/UniGB-UCS2-H/DescendantFonts[6 0 R]>>',
+    '<</Type/Font/Subtype/CIDFontType0/BaseFont/STSong-Light/CIDSystemInfo<</Registry(Adobe)/Ordering(GB1)/Supplement 2>>/FontDescriptor 7 0 R>>',
+    '<</Type/FontDescriptor/FontName/STSong-Light/Flags 6/FontBBox[0 0 1000 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>'];
+  const pdf = `%PDF-1.4\n${objects.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join('')}trailer<</Root 1 0 R/Size 8>>\n%%EOF`;
+  assert.match((await convert('cn.pdf', pdf, 'txt')).toString(), /你好/);
+  assert.match(await page.evaluate(() => new CMapReader().fetch({ name: 'gibt-es-nicht' }).catch(e => e.message)), /fehlt/);
+});

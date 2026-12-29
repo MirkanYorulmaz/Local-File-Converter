@@ -955,10 +955,21 @@
       return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
     }
 
+    // Zeichentabellen für asiatische PDFs, erst bei Bedarf geladen
+    let cMaps = null;
+    class CMapReader {
+      async fetch({ name }) {
+        cMaps ||= fetch("./lib/cmaps.zip").then(r => r.arrayBuffer()).then(b => JSZip.loadAsync(b)).catch(err => { cMaps = null; throw err; });
+        const entry = (await cMaps).file(`${name}.bcmap`);
+        if (!entry) throw new Error(`Zeichentabelle ${name} fehlt`);
+        return { cMapData: await entry.async("uint8array"), isCompressed: true };
+      }
+    }
+
     async function openPdf(file) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = "./lib/pdf.worker.min.mjs";
       // Kein eval: Eine präparierte PDF darf keinen Code ausführen
-      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, CMapReaderFactory: CMapReader }).promise;
     }
 
     async function pdfToText(file) {
