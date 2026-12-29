@@ -980,8 +980,13 @@
       return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, CMapReaderFactory: CMapReader }).promise;
     }
 
-    async function pdfToText(file) {
+    // Gibt den Speicher des Dokuments danach frei, auch nach einem Fehler
+    async function withPdf(file, use) {
       const pdf = await openPdf(file);
+      try { return await use(pdf); } finally { pdf.destroy(); }
+    }
+
+    const pdfToText = file => withPdf(file, async pdf => {
       let text = "";
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
@@ -994,7 +999,7 @@ ${pageText}
       }
       if (!text.replace(/--- Seite \d+ ---/g, "").trim()) throw new Error("Kein Text gefunden (evtl. gescanntes PDF) – nutze PDF → PNG/JPG.");
       return text.trim();
-    }
+    });
 
     function escapeXml(str) {
       return str
@@ -1215,9 +1220,8 @@ ${pageText}
       return box;
     }
 
-    async function previewPdf(blob, setInfo) {
-      const pdf = await openPdf(blob);
-      try {
+    function previewPdf(blob, setInfo) {
+      return withPdf(blob, async pdf => {
         const page = await pdf.getPage(1), size = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: Math.min(1200 / size.width, 1800 / size.height) });
         const canvas = el("canvas", "preview-item");
@@ -1227,9 +1231,7 @@ ${pageText}
         await page.render({ canvasContext: ctx, viewport }).promise;
         setInfo(pdf.numPages === 1 ? "1 Seite" : `Seite 1 von ${pdf.numPages}`);
         return canvas;
-      } finally {
-        pdf.destroy();
-      }
+      });
     }
 
     async function previewZip(blob, setInfo) {
@@ -1882,6 +1884,26 @@ ${pageText}
       return out;
     }
 
+    async function pdfToImages(pdf, file, target, quality) {
+      const zip = new JSZip(), base = file.name.replace(/\.[^.]+$/, "");
+      const mime = target === "png" ? "image/png" : "image/jpeg";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
+        const p = await pdf.getPage(i), page = p.getViewport({ scale: 1 });
+        const scale = Math.min(2, MAX_SIDE / Math.max(page.width, page.height), Math.sqrt(MAX_PIXELS / (page.width * page.height)));
+        if (scale < 2) resultNote = "Sehr große Seiten wurden verkleinert, weil das Bild sonst zu groß wäre.";
+        const vp = p.getViewport({ scale });
+        const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+        await p.render({ canvasContext: x, viewport: vp }).promise;
+        const bl = await encodeCanvas(c, mime, quality); // meldet einen Fehler statt ein leeres Bild zu liefern
+        if (pdf.numPages === 1) return bl;
+        zip.file(`${base}_${String(i).padStart(3, "0")}.${target}`, bl);
+      }
+      forceExt = "zip";
+      return await zip.generateAsync({ type: "blob" });
+    }
+
     async function buildOutputBlob(target, file = currentFile, src = detectedFormat) {
       const quality = Number(qualityRange.value) / 100;
 
@@ -1912,24 +1934,7 @@ ${pageText}
 
       if (src === "pdf") {
         if (target === "png" || target === "jpg") {
-          const pdf = await openPdf(file);
-          const zip = new JSZip(), base = file.name.replace(/\.[^.]+$/, "");
-          const mime = target === "png" ? "image/png" : "image/jpeg";
-          for (let i = 1; i <= pdf.numPages; i++) {
-            statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
-            const p = await pdf.getPage(i), page = p.getViewport({ scale: 1 });
-            const scale = Math.min(2, MAX_SIDE / Math.max(page.width, page.height), Math.sqrt(MAX_PIXELS / (page.width * page.height)));
-            if (scale < 2) resultNote = "Sehr große Seiten wurden verkleinert, weil das Bild sonst zu groß wäre.";
-            const vp = p.getViewport({ scale });
-            const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
-            const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
-            await p.render({ canvasContext: x, viewport: vp }).promise;
-            const bl = await encodeCanvas(c, mime, quality); // meldet einen Fehler statt ein leeres Bild zu liefern
-            if (pdf.numPages === 1) return bl;
-            zip.file(`${base}_${String(i).padStart(3, "0")}.${target}`, bl);
-          }
-          forceExt = "zip";
-          return await zip.generateAsync({ type: "blob" });
+          return await withPdf(file, pdf => pdfToImages(pdf, file, target, quality));
         }
         const text = await pdfToText(file);
         if (target === "docx") return await textToDocxBlob(text);

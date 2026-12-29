@@ -100,3 +100,13 @@ test('#53 Unlesbare Dateien und Ordner blockieren die übrige Auswahl nicht', as
   assert.match(status(), /Nicht lesbar.*ordner/);
   assert.equal(h.el('convertBtn').disabled, false);
 });
+test('#55 PDFs werden nach dem Lesen freigegeben, auch nach einem Fehler', async () => {
+  const f = await h.sample('pdf');
+  await h.pick(f);
+  await h.tick();
+  for (const [target, mode] of [['txt', 'ok'], ['png', 'ok'], ['png', 'null']]) {
+    h.st.pdfDestroyed = 0; h.st.canvasMode = mode;
+    await h.win.buildOutputBlob(target, f, 'pdf').catch(() => {});
+    assert.equal(h.st.pdfDestroyed, 1, `${target} ${mode}`);
+  }
+});
