@@ -1661,10 +1661,13 @@ ${pageText}
       const max = (d.match(number) || []).reduce((n, v) => Math.max(n, Math.abs(v)), 0);
       if (!max) return d;
       const digits = Math.min(10, Math.max(0, Math.ceil(Math.log10(steps / max))));
+      let last = "";
       return d.replace(number, (v, at) => {
-        const out = String(Number(Number(v).toFixed(digits)));
-        if (out.length >= v.length) return v;
-        return /[\d.]/.test(d[at - 1] || "") && !out.startsWith("-") ? " " + out : out;
+        const short = String(Number(Number(v).toFixed(digits))), out = short.length < v.length ? short : v;
+        // „1.999.5“ sind zwei Zahlen: Ohne Leerzeichen würde aus 2 und .5 die Zahl 2.5
+        const joins = /[\d.]/.test(d[at - 1] || "") && !out.startsWith("-") && !(out.startsWith(".") && /[.e]/i.test(last));
+        last = out;
+        return joins ? " " + out : out;
       });
     }
 

@@ -1,0 +1,20 @@
+'use strict';
+// Je Test ein behobener Fehler, die Nummer verweist auf das GitHub-Issue
+const { test, beforeEach, afterEach } = require('node:test');
+const assert = require('node:assert/strict');
+const JSZip = require('./lib/jszip.min.js');
+const { load } = require('./harness');
+let h;
+beforeEach(async () => { h = await load(); });
+afterEach(() => h.finish());
+const text = async b => (await h.bytes(b)).toString('utf8');
+const status = () => h.el('status').textContent;
+test('#42 SVG-Pfade: ohne Leerzeichen geschriebene Zahlen bleiben beim Runden getrennt', () => {
+  const numbers = d => d.match(/-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/gi).map(Number);
+  for (const d of ['M1.999.5L99 99', 'M10 10L1.9996.5 90 90', 'M1.99996.5l99.123456 3', 'M.12345.6789-.00001.5L9 99', 'M1-.00001 99.99999-.5'])
+    for (const steps of [100000, 10000, 3000, 100]) {
+      const before = numbers(d), after = numbers(h.win.roundPath(d, steps));
+      assert.equal(after.length, before.length, `${d} mit ${steps}`);
+      after.forEach((n, i) => assert.ok(Math.abs(n - before[i]) <= 100 / steps, `${d} mit ${steps}: ${before[i]} → ${n}`));
+    }
+});
