@@ -70,3 +70,19 @@ test('#51 Text → PDF nennt Zeichen, die der Schrift fehlen, auch beim Zusammen
   await h.win.runConversion(false);
   assert.match(status(), /fehlen in der Schrift.*\(c\.txt\)\./);
 });
+test('#52 Dateiwechsel während PDF → Bild: die zweite Konvertierung behält ihre Endung', async () => {
+  h.st.pdfPages = Array.from({ length: 4 }, () => [{ str: 'x' }]);
+  await h.pick(await h.sample('pdf'));
+  h.el('targetFormat').value = 'png';
+  const first = h.win.runConversion(false);
+  await h.pick(await h.sample('png'));
+  h.el('targetFormat').value = 'webp';
+  const second = h.win.runConversion(false);
+  await first;
+  assert.equal(h.el('convertBtn').disabled, true); // die zweite läuft noch
+  await second;
+  assert.equal(h.get('lastOutputName'), 'bild.webp');
+  assert.equal(h.get('lastOutputBlob').type, 'image/webp');
+  assert.equal(h.el('convertBtn').disabled, false);
+  assert.equal(h.st.clicks.length, 1);
+});

@@ -557,7 +557,7 @@
     // Warteschlange: ab zwei Dateien, currentFile ist dann null
     let queue = []; // { file, fmt, state: waiting|running|done|skipped|error, note, blob, name, settings, saved, row }
     let queueMode = false, queueRunning = false, queueStop = false;
-    let singleRun = null; // laufende Konvertierung einer einzelnen Datei
+    let singleRun = null, singleJob = null; // laufende Konvertierung einer einzelnen Datei
     let singleSaved = {}; // Ergebnisse der einzelnen Datei je Reiter, wie „saved“ in der Warteschlange
     let mergeResult = null; // { blob, name, note }, gilt nur für die aktuelle Liste
 
@@ -2129,23 +2129,28 @@ ${pageText}
     function runConversion(useFolderPicker) {
       if (mode === "merge") return runMerge();
       if (queueMode) return runQueue();
-      return singleRun = convertSingle(useFolderPicker);
+      if (!currentFile || !detectedFormat) return;
+      return singleRun = convertSingle(useFolderPicker, singleRun);
     }
 
-    async function convertSingle(useFolderPicker) {
-      if (!currentFile || !detectedFormat) return;
+    // previous: Läuft noch die Konvertierung einer inzwischen ersetzten Datei, wird sie erst abgewartet
+    async function convertSingle(useFolderPicker, previous) {
+      const job = singleJob = {};
       const file = currentFile, target = targetSelect.value, src = detectedFormat;
       const compress = target === "compress", ext = compress ? COMPRESS_EXT[src] : target;
       let outName = outputName(file, src, target);
-      forceExt = null; resultNote = "";
       convertBtn.disabled = true; saveAsBtn.disabled = true;
       lockTabs(true);
-      const settings = settingsKey(target), saved = singleSaved;
+      const saved = singleSaved;
       statusEl.textContent = compress ? "Wird komprimiert..." : "Wird konvertiert...";
       const before = compress ? file.size : 0, isVideo = VIDEO_FORMATS.includes(src);
       let finished = false;
-      if (isVideo) await background("start", file.name);
       try {
+        await previous;
+        if (currentFile !== file) return;
+        forceExt = null; resultNote = "";
+        const settings = settingsKey(target);
+        if (isVideo) await background("start", file.name);
         const outBlob = await buildOutputBlob(target, file, src);
         if (currentFile !== file) return; // inzwischen entfernt, ersetzt oder in der Warteschlange
         if (forceExt) outName = outputName(file, src, target, forceExt);
@@ -2169,8 +2174,10 @@ ${pageText}
         if (currentFile === file) statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
       } finally {
         if (isVideo && !queueRunning) await background("stop", document.hidden && finished && `${file.name}. Tippen zum Speichern.`);
-        convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
-        lockTabs(queueRunning);
+        if (singleJob === job) { // sonst arbeitet schon die nächste Konvertierung
+          convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
+          lockTabs(queueRunning);
+        }
       }
     }
 
