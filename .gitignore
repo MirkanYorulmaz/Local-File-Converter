@@ -1,0 +1,4 @@
+# Installierte Pakete und erzeugte Ordner
+node_modules/
+/www/
+/android/
