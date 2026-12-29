@@ -135,3 +135,12 @@ test('#57 ICO behält das Seitenverhältnis und zentriert das Bild', async () =>
   await h.convert(await h.sample('png'), 'ico');
   assert.deepEqual(h.plain(h.st.ctxs.at(-1).draws[0].slice(1)), [0, 24, 64, 16]);
 });
+test('#58 CSV beginnt mit einem BOM, damit Excel Umlaute richtig zeigt', async () => {
+  const csv = await h.convert(h.file('[{"Größe":1}]', 'a.json'), 'csv');
+  assert.equal(await text(csv), '\ufeffGröße\r\n1');
+  await h.win.handleFiles([h.file('ä\n1', 'a.csv'), h.file(await h.bytes(csv), 'b.csv')]);
+  await h.win.switchMode('merge');
+  h.el('targetFormat').value = 'csv';
+  await h.win.runConversion(false);
+  assert.equal(await text(h.get('lastOutputBlob')), '\ufeffä;Größe\r\n1;\r\n;1'); // genau eines, nicht mitten im Text
+});

@@ -1149,6 +1149,7 @@ ${pageText}
     }
     // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
     const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
+    const CSV_BOM = "\uFEFF"; // ohne diese Kennung am Anfang zeigt Excel Umlaute falsch an
     const toCsv = (rows, safe = csvSafe) => rows.map(r => r.map(v => {
       const s = safe(String(v));
       return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -1974,7 +1975,7 @@ ${pageText}
           text = rows.map(r => r.join("\t")).join("\n");
         } else if (src === "json") {
           const o = parseJson(raw);
-          if (target === "csv") return T(toCsv(jsonToRows(o)), "text/csv");
+          if (target === "csv") return T(CSV_BOM + toCsv(jsonToRows(o)), "text/csv");
           text = JSON.stringify(o, null, 2);
           html = "<pre>" + escapeHtml(text) + "</pre>";
         } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
@@ -2574,7 +2575,7 @@ ${pageText}
         else parts.push(fmt === "csv" ? data : jsonToRows(data).map(r => r.map(v => csvSafe(String(v)))));
       }
       await step(null);
-      const text = target === "json" ? JSON.stringify(parts, null, 2) : toCsv(mergeRows(parts), v => v); // vorhandene CSV-Werte bleiben unverändert
+      const text = target === "json" ? JSON.stringify(parts, null, 2) : CSV_BOM + toCsv(mergeRows(parts), v => v); // vorhandene CSV-Werte bleiben unverändert
       return new Blob([text], { type: `${MIME_TYPES[target]};charset=utf-8` });
     }
 

@@ -8,7 +8,7 @@ let h;
 beforeEach(async () => { h = await load(); });
 afterEach(() => h.finish());
 
-const text = async b => (await h.bytes(b)).toString('utf8');
+const text = async b => (await h.bytes(b)).toString('utf8').replace(/^\uFEFF/, ''); // BOM: siehe regression.test.js
 const zipText = async (b, name) => (await JSZip.loadAsync(await h.bytes(b))).file(name).async('string');
 const conv = async (kind, target, content) => {
   const f = content === undefined ? await h.sample(kind) : h.file(content, 'x.' + kind);
