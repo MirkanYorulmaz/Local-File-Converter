@@ -33,3 +33,12 @@ test('#44 Text → DOCX: Steuerzeichen ergeben gültiges XML, Seitenvorschub wir
   assert.match(xml, /zwei drei.? vier😀/);
   assert.doesNotMatch(h.win.escapeXml('a\x00\x0b\ud83db'), /[^ab]/);
 });
+test('#46 Text → PDF: lange Zeichenketten sind schnell umbrochen und bleiben vollständig', async () => {
+  const lines = [], proto = h.win.PDFLib.PDFPage.prototype, draw = proto.drawText;
+  proto.drawText = function (t, o) { lines.push(t); assert.ok(o.font.widthOfTextAtSize(t, o.size) <= 495, 'Zeile zu breit'); return draw.call(this, t, o); };
+  const long = 'a1B2'.repeat(2500), smile = '😀'.repeat(300), start = Date.now();
+  await h.convert(h.file(`${long}\nkurz ${smile}`, 'a.txt'), 'pdf');
+  assert.ok(Date.now() - start < 15000, `${Date.now() - start} ms`); // vorher viele Minuten
+  assert.equal(lines.join('').replace(/ /g, ''), `${long}kurz${smile}`);
+  for (const l of lines) assert.ok(l.isWellFormed(), 'Emoji zerteilt');
+});
