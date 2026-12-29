@@ -25,3 +25,11 @@ test('#43 PDF → Bild: nicht erzeugbare Seite ist ein Fehler statt einer leeren
   assert.equal(status(), 'Fehler: Bild zu groß für dieses Gerät.');
   assert.equal(h.st.clicks.length, 0);
 });
+test('#44 Text → DOCX: Steuerzeichen ergeben gültiges XML, Seitenvorschub wird ein Absatz', async () => {
+  const b = await h.convert(h.file('eins\x0czwei\x00\x1b drei\ud83d vier😀', 'a.txt'), 'docx');
+  const xml = await (await JSZip.loadAsync(await h.bytes(b))).file('word/document.xml').async('string');
+  assert.equal(new h.win.DOMParser().parseFromString(xml, 'application/xml').querySelector('parsererror'), null);
+  assert.deepEqual([...xml.matchAll(/<w:t [^>]*>([^<]*)/g)].map(m => m[1])[0], 'eins');
+  assert.match(xml, /zwei drei.? vier😀/);
+  assert.doesNotMatch(h.win.escapeXml('a\x00\x0b\ud83db'), /[^ab]/);
+});

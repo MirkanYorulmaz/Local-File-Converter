@@ -979,6 +979,7 @@ ${pageText}
 
     function escapeXml(str) {
       return str
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|\p{Cs}/gu, "") // in XML verboten, Word hält die Datei sonst für beschädigt
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -989,7 +990,7 @@ ${pageText}
     async function textToDocxBlob(plainText) {
       const zip = new JSZip();
       const paragraphs = plainText
-        .split(/\r?\n/)
+        .split(/\r?\n|[\v\f]/)
         .map(line => `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`)
         .join("");
 
