@@ -144,3 +144,7 @@ test('#58 CSV beginnt mit einem BOM, damit Excel Umlaute richtig zeigt', async (
   await h.win.runConversion(false);
   assert.equal(await text(h.get('lastOutputBlob')), '\ufeffä;Größe\r\n1;\r\n;1'); // genau eines, nicht mitten im Text
 });
+test('#59 SVG → TXT erkennt ältere Zeichensätze', async () => {
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>Größe</text></svg>';
+  for (const encoding of ['latin1', 'utf8']) assert.equal(await text(await h.convert(h.file(Buffer.from(svg, encoding), 'a.svg'), 'txt')), svg);
+});

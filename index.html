@@ -1927,7 +1927,7 @@ ${pageText}
 
       if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(src)) {
         if (src === "svg" && target === "txt") {
-          return new Blob([await file.text()], { type: "text/plain;charset=utf-8" });
+          return new Blob([await readText(file)], { type: "text/plain;charset=utf-8" });
         }
         if (target === "pdf") return await imageToPdfBlob(file);
         if (target === "docx") return await imageToDocxBlob(file);
