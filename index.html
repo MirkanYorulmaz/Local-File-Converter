@@ -967,7 +967,7 @@
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
-        const pageText = content.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join(" ");
+        const pageText = content.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join(""); // pdf.js liefert Leerzeichen als eigene Stücke
         text += `--- Seite ${i} ---
 ${pageText}
 

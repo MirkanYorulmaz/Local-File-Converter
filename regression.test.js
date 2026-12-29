@@ -53,3 +53,7 @@ test('#48 HTML/MD → TXT: Tabellenzellen sind durch Tabulatoren getrennt', asyn
   assert.equal(await text(await h.convert(h.file(html, 'a.html'), 'txt')), 'Name\tAlter\nMax\t30');
   assert.match(await text(await h.convert(h.file('|a|b|\n|-|-|\n|1|2|', 'a.md'), 'txt')), /a\t\s*b[\s\S]*1\t\s*2/);
 });
+test('#49 PDF → TXT fügt zwischen Textstücken keine Leerzeichen ein', async () => {
+  h.st.pdfPages = [[{ str: 'Rech' }, { str: 'nung' }, { str: ' ' }, { str: 'Nr. 5', hasEOL: true }, { str: 'Zeile zwei' }]];
+  assert.equal(await text(await h.convert(await h.sample('pdf'), 'txt')), '--- Seite 1 ---\nRechnung Nr. 5\nZeile zwei');
+});

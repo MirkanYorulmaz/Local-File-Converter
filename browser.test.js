@@ -469,3 +469,10 @@ test('#43 Chrome: PDF → PNG verkleinert riesige Seiten, statt leere Bilder zu 
   assert.equal((await decode(await zip.file('plan_001.png').async('nodebuffer'), 'image/png')).w, 400);
   assert.match(await page.evaluate(() => resultNote), /verkleinert/);
 });
+test('#49 Chrome: Text aus PDFs hat nur die sichtbaren Leerzeichen', opts, async () => {
+  const doc = await PDFDocument.create(), font = await doc.embedFont('Helvetica'), p = doc.addPage(), size = 12, y = 500;
+  const w = font.widthOfTextAtSize('Rech', size), all = font.widthOfTextAtSize('Rechnung ', size);
+  p.drawText('Rech', { x: 50, y, size, font }); p.drawText('nung', { x: 50 + w, y, size, font });
+  p.drawText('Nr. 5', { x: 50 + all, y, size, font }); p.drawText('Zeile zwei', { x: 50, y: 480, size, font });
+  assert.equal((await convert('r.pdf', Buffer.from(await doc.save()), 'txt')).toString(), '--- Seite 1 ---\nRechnung Nr. 5\nZeile zwei');
+});

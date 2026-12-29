@@ -11,7 +11,7 @@ const text = async b => (await h.bytes(b)).toString('utf8');
 test('PDF → TXT behält Seitenmarken und Zeilenumbrüche', async () => {
   h.st.pdfPages = [[{ str: 'Hallo', hasEOL: true }, { str: 'Welt' }], [{ str: 'Seite zwei' }]];
   const t = await text(await h.convert(await h.sample('pdf'), 'txt'));
-  assert.match(t, /^--- Seite 1 ---\nHallo\n Welt/);
+  assert.match(t, /^--- Seite 1 ---\nHallo\nWelt/);
   assert.match(t, /--- Seite 2 ---\nSeite zwei$/);
 });
 test('PDFs werden ohne eval geöffnet', async () => {
