@@ -821,11 +821,13 @@
       });
     }
 
+    const TOO_BIG = "Bild zu groß für dieses Gerät.";
     function canvasToBmpBlob(canvas) {
       const w = canvas.width;
       const h = canvas.height;
       const ctx = canvas.getContext("2d");
-      const imgData = ctx.getImageData(0, 0, w, h).data;
+      let imgData;
+      try { imgData = ctx.getImageData(0, 0, w, h).data; } catch { throw new Error(TOO_BIG); }
       const rowSize = Math.floor((24 * w + 31) / 32) * 4;
       const pixelArraySize = rowSize * h;
       const fileSize = 54 + pixelArraySize;
@@ -864,7 +866,7 @@
       iconCanvas.height = size;
       const scale = size / Math.max(canvas.width, canvas.height), w = Math.max(1, canvas.width * scale), h = Math.max(1, canvas.height * scale);
       iconCanvas.getContext("2d").drawImage(canvas, (size - w) / 2, (size - h) / 2, w, h); // Rand bleibt durchsichtig
-      const pngBlob = await new Promise(res => iconCanvas.toBlob(res, "image/png"));
+      const pngBlob = await encodeCanvas(iconCanvas, "image/png");
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
       const header = new ArrayBuffer(22);
@@ -886,6 +888,7 @@
 
     async function canvasToSvgBlob(canvas) {
       const dataUrl = canvas.toDataURL("image/png");
+      if (!dataUrl.startsWith("data:image/png")) throw new Error(TOO_BIG); // sonst entstünde ein leeres Bild
       const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">
   <image href="${dataUrl}" width="${canvas.width}" height="${canvas.height}" />
@@ -897,7 +900,7 @@
       const { PDFDocument } = PDFLib;
       const pdfDoc = await PDFDocument.create();
       const canvas = await imageToCanvas(file, null, "#fff"); // berücksichtigt EXIF-Drehung
-      const jb = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.92));
+      const jb = await encodeCanvas(canvas, "image/jpeg", 0.92);
       const img = await pdfDoc.embedJpg(new Uint8Array(await jb.arrayBuffer()));
       const [pw, ph] = img.width > img.height ? [842, 595] : [595, 842];
       const s = Math.min((pw - 56) / img.width, (ph - 56) / img.height);
@@ -908,7 +911,7 @@
 
     async function imageToDocxBlob(file) {
       const canvas = await imageToCanvas(file, 1200);
-      const pngBlob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      const pngBlob = await encodeCanvas(canvas, "image/png");
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
       const emuPerPx = 9525;
@@ -1410,13 +1413,13 @@ ${pageText}
         // Speicher bald wieder freigeben, auf dem iPhone ist er knapp
         if (!--webpJobs) webpIdle = setTimeout(closeWebpWorker, 5000);
       }
-      throw new Error("Bild zu groß für dieses Gerät.");
+      throw new Error(TOO_BIG);
     }
 
     async function encodeCanvas(canvas, mime, quality) {
       if (mime === "image/webp" && !nativeWebp) return await encodeWebp(canvas, quality);
       const out = await new Promise(res => canvas.toBlob(res, mime, quality));
-      if (!out) throw new Error("Bild zu groß für dieses Gerät.");
+      if (!out) throw new Error(TOO_BIG);
       if (mime === "image/webp" && out.type !== mime) {
         nativeWebp = false;
         return await encodeWebp(canvas, quality);

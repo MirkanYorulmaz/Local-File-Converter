@@ -158,3 +158,11 @@ test('#60 Endungen wie .constructor gelten als unbekanntes Format', async () => 
   assert.equal(h.get('queue').length, 3);
   assert.equal(h.el('convertBtn').disabled, false);
 });
+test('#61 Zu große Bilder melden in jedem Zielformat denselben verständlichen Fehler', async () => {
+  h.st.canvasMode = 'null';
+  h.win.HTMLCanvasElement.prototype.toDataURL = () => 'data:,';
+  const canvas = h.win.HTMLCanvasElement.prototype, getContext = canvas.getContext;
+  canvas.getContext = function () { return Object.assign(getContext.call(this), { getImageData() { throw new Error('Out of memory'); } }); };
+  for (const t of ['jpg', 'webp', 'pdf', 'docx', 'ico', 'bmp', 'svg'])
+    await assert.rejects(h.convert(await h.sample('png'), t), { message: 'Bild zu groß für dieses Gerät.' }, t);
+});
