@@ -22,6 +22,13 @@ test('Content-Security-Policy erlaubt weder eval noch fremde Server', () => {
   assert.match(csp, /default-src 'self'/);
   assert.doesNotMatch(csp, /unsafe-eval|https?:|\*/);
 });
+test('#64 CSP erlaubt nur das eigene Skript, der Hash ist aktuell (sonst: npm run csp)', () => {
+  const { withHash } = require('./csp');
+  assert.doesNotMatch(html.match(/script-src [^;]+/)[0], /unsafe-inline/);
+  assert.equal(withHash(html), html);
+  assert.equal(html.toLowerCase().split('<script>').length, 2); // genau ein eingebettetes Skript
+  assert.ok(withHash(html.replace(/\r?\n/g, '\r\n')).includes(html.match(/sha256-[^']+/)[0])); // auch mit Windows-Zeilenenden
+});
 test('pdf.js ist nicht von GHSA-wgrm-67xf-hhpq betroffen (ab 4.2.67) und passt zum Worker', () => {
   const version = f => fs.readFileSync(here(f), 'utf8').match(/(?:const \w+|,\w+)=\"(\d+\.\d+\.\d+)\"/)[1];
   const v = version('lib/pdf.min.mjs'), [major, minor] = v.split('.').map(Number);
@@ -43,8 +50,8 @@ function swEnv(extra = {}) {
   const cache = { addAll: async a => log.added.push(...a), put: async (r, res) => log.puts.push([r.url, res]) };
   const env = { URL, Promise, location: { origin: 'http://localhost' },
     self: { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() { log.skip++; }, clients: { claim() { log.claim++; } } },
-    caches: { open: async () => cache, keys: async () => ['fremdes-projekt', 'local-file-converter-v5', 'local-file-converter-v6'], delete: async k => log.deleted.push(k), match: async () => 'AUS-CACHE' },
-    fetch: async () => ({ clone: () => 'kopie' }), ...extra };
+    caches: { open: async () => cache, keys: async () => ['fremdes-projekt', 'local-file-converter-v5', 'local-file-converter-v6'], delete: async k => log.deleted.push(k), match: async () => log.miss ? undefined : 'AUS-CACHE' },
+    fetch: async () => ({ status: 200, clone: () => 'kopie' }), ...extra };
   vm.runInNewContext(sw, env);
   return { L, log };
 }
@@ -67,16 +74,27 @@ test('sw.js: aktiviert, löscht alte Caches, ruft clients.claim', async () => {
 });
 test('sw.js: Netzwerk zuerst, offline aus dem Cache, Fremdes/POST ignoriert', async () => {
   const { L, log } = swEnv();
-  const ask = req => { let out; L.fetch({ request: req, respondWith: p => { out = p; } }); return out; };
+  const ask = req => { let out; L.fetch({ request: req, waitUntil() {}, respondWith: p => { out = p; } }); return out; };
   assert.equal(ask({ method: 'POST', url: 'http://localhost/x' }), undefined);
   assert.equal(ask({ method: 'GET', url: 'https://cdn.example.com/x.js' }), undefined);
   const res = await ask({ method: 'GET', url: 'http://localhost/index.html' });
-  assert.deepEqual(res, { clone: res.clone });
+  assert.deepEqual(res, { status: 200, clone: res.clone });
   await new Promise(r => setTimeout(r, 5));
   assert.equal(log.puts.length, 1);
   const off = swEnv({ fetch: async () => { throw new Error('offline'); } });
   let out; off.L.fetch({ request: { method: 'GET', url: 'http://localhost/index.html' }, respondWith: p => { out = p; } });
   assert.equal(await out, 'AUS-CACHE');
+});
+test('#54 sw.js: Fehlerseiten landen nicht im Cache und ersetzen die App nicht', async () => {
+  for (const status of [0, 206, 404, 503]) for (const cached of ['AUS-CACHE', undefined]) {
+    const answer = { status, clone: () => 'kopie' }, { L, log } = swEnv({ fetch: async () => answer });
+    if (!cached) log.miss = true;
+    let out;
+    L.fetch({ request: { method: 'GET', url: 'http://localhost/index.html' }, waitUntil() {}, respondWith: p => { out = p; } });
+    assert.equal(await out, cached ?? answer, String(status));
+    await new Promise(r => setTimeout(r));
+    assert.equal(log.puts.length, 0, String(status));
+  }
 });
 test('sw.js: jede in index.html eingebundene Datei ist offline verfügbar', async () => {
   const { L, log } = swEnv();

@@ -1,0 +1,6 @@
+# Installierte Pakete und erzeugte Ordner
+node_modules/
+/www/
+/android/
+/coverage/
+/.nyc_output/

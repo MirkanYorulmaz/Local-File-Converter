@@ -8,6 +8,7 @@ const http = require('http');
 const path = require('path');
 const { chromium } = require('playwright-core');
 const JSZip = require('./lib/jszip.min.js');
+const { PDFDocument } = require('./lib/pdf-lib.min.js');
 
 const executablePath = [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
@@ -458,4 +459,41 @@ test('Chrome: lange Dateinamen und breite Tabellen machen die Seite am Handy nic
   } finally {
     await phone.close();
   }
+});
+test('#43 Chrome: PDF → PNG verkleinert riesige Seiten, statt leere Bilder zu liefern', opts, async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 200]); doc.addPage([14400, 14400]);
+  const zip = await JSZip.loadAsync(await convert('plan.pdf', Buffer.from(await doc.save()), 'png'));
+  const large = await decode(await zip.file('plan_002.png').async('nodebuffer'), 'image/png');
+  assert.ok(large.w > 5000 && large.w * large.h <= 50e6, `${large.w} × ${large.h}`);
+  assert.equal((await decode(await zip.file('plan_001.png').async('nodebuffer'), 'image/png')).w, 400);
+  assert.match(await page.evaluate(() => resultNote), /verkleinert/);
+});
+test('#49 Chrome: Text aus PDFs hat nur die sichtbaren Leerzeichen', opts, async () => {
+  const doc = await PDFDocument.create(), font = await doc.embedFont('Helvetica'), p = doc.addPage(), size = 12, y = 500;
+  const w = font.widthOfTextAtSize('Rech', size), all = font.widthOfTextAtSize('Rechnung ', size);
+  p.drawText('Rech', { x: 50, y, size, font }); p.drawText('nung', { x: 50 + w, y, size, font });
+  p.drawText('Nr. 5', { x: 50 + all, y, size, font }); p.drawText('Zeile zwei', { x: 50, y: 480, size, font });
+  assert.equal((await convert('r.pdf', Buffer.from(await doc.save()), 'txt')).toString(), '--- Seite 1 ---\nRechnung Nr. 5\nZeile zwei');
+});
+test('#50 Chrome: Text aus asiatischen PDFs mit vordefinierter CMap', opts, async () => {
+  const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>',
+    '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>',
+    '<</Length 38>>stream\nBT /F1 20 Tf 20 100 Td <4F60597D> Tj ET\nendstream',
+    '<</Type/Font/Subtype/Type0/BaseFont/STSong-Light/Encoding/UniGB-UCS2-H/DescendantFonts[6 0 R]>>',
+    '<</Type/Font/Subtype/CIDFontType0/BaseFont/STSong-Light/CIDSystemInfo<</Registry(Adobe)/Ordering(GB1)/Supplement 2>>/FontDescriptor 7 0 R>>',
+    '<</Type/FontDescriptor/FontName/STSong-Light/Flags 6/FontBBox[0 0 1000 1000]/ItalicAngle 0/Ascent 800/Descent -200/CapHeight 700/StemV 80>>'];
+  const pdf = `%PDF-1.4\n${objects.map((o, i) => `${i + 1} 0 obj\n${o}\nendobj\n`).join('')}trailer<</Root 1 0 R/Size 8>>\n%%EOF`;
+  assert.match((await convert('cn.pdf', pdf, 'txt')).toString(), /你好/);
+  assert.match(await page.evaluate(() => new CMapReader().fetch({ name: 'gibt-es-nicht' }).catch(e => e.message)), /fehlt/);
+});
+test('#64 Chrome: eingeschleuste Skripte und Ereignisse laufen auf der Seite nicht', opts, async () => {
+  const ran = await page.evaluate(async () => {
+    const s = document.createElement('script'); s.textContent = 'window.eingeschleust = 1'; document.body.append(s);
+    const d = document.createElement('div'); d.innerHTML = '<img src="data:," onerror="window.eingeschleust = 2">'; document.body.append(d);
+    await new Promise(r => setTimeout(r, 200));
+    return window.eingeschleust;
+  });
+  assert.equal(ran, undefined);
+  assert.ok(problems.some(p => /Content Security Policy/.test(p)));
 });

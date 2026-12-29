@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-NKQ5GU3/YhM6k9AYIwscc0oN72yflVvKDQOUydFKvqc='; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self' blob: data:; connect-src 'self' blob: data:; worker-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'none'" />
   <meta name="theme-color" content="#0f172a" />
   <title>Local File Converter</title>
   <link rel="manifest" href="./manifest.json" />
@@ -405,7 +405,9 @@
 
   <script>
     // Reiter „Konvertierung“
+    // __proto__: null, sonst träfe die Endung „.constructor“ auf eine eingebaute Eigenschaft
     const TARGET_MAP = {
+      __proto__: null,
       png:  ["jpg","webp","pdf","docx","ico","bmp","svg"],
       jpg:  ["png","webp","pdf","docx","ico","bmp","svg"],
       webp: ["png","jpg","pdf","docx","ico","bmp","svg"],
@@ -430,6 +432,7 @@
 
     // Reiter „Zusammenschneiden“: Was sich aus mehreren Dateien eines Formats machen lässt. Videos folgen später.
     const MERGE_MAP = {
+      __proto__: null,
       ...Object.fromEntries(IMAGE_FORMATS.map(f => [f, ["pdf","jpg","png"]])),
       pdf:  ["pdf","txt","docx"],
       docx: ["pdf","docx","txt"],
@@ -443,11 +446,13 @@
     // Format nach dem Komprimieren: PNG, BMP und GIF können nicht verlustbehaftet speichern.
     // Reine Textformate stehen hier nicht, für sie gibt es das verlustfreie ZIP.
     const COMPRESS_EXT = {
+      __proto__: null,
       jpg: "jpg", webp: "webp", png: "webp", bmp: "jpg", gif: "webp", svg: "svg",
       pdf: "pdf", docx: "docx", mp4: "mp4", mov: "mp4", webm: "mp4", mkv: "mp4"
     };
 
     const FORMAT_LABELS = {
+      __proto__: null,
       jpg: "JPG (JPEG-Bild)",
       png: "PNG (Verlustfreies Bild)",
       webp: "WEBP (Web-Bild)",
@@ -557,7 +562,7 @@
     // Warteschlange: ab zwei Dateien, currentFile ist dann null
     let queue = []; // { file, fmt, state: waiting|running|done|skipped|error, note, blob, name, settings, saved, row }
     let queueMode = false, queueRunning = false, queueStop = false;
-    let singleRun = null; // laufende Konvertierung einer einzelnen Datei
+    let singleRun = null, singleJob = null; // laufende Konvertierung einer einzelnen Datei
     let singleSaved = {}; // Ergebnisse der einzelnen Datei je Reiter, wie „saved“ in der Warteschlange
     let mergeResult = null; // { blob, name, note }, gilt nur für die aktuelle Liste
 
@@ -605,7 +610,7 @@
       const name = file.name.toLowerCase(), dot = name.lastIndexOf(".");
       let ext = dot > 0 ? name.slice(dot + 1) : "";
       if (at(0, "PK\x03\x04") && ext === "docx") return "docx";
-      ext = ({ jpeg: "jpg", jpe: "jpg", htm: "html", markdown: "md" })[ext] || ext;
+      ext = ({ __proto__: null, jpeg: "jpg", jpe: "jpg", htm: "html", markdown: "md" })[ext] || ext;
       if (!ext) ext = ({ "image/svg+xml": "svg", "text/plain": "txt", "text/csv": "csv", "application/json": "json", "text/html": "html", "text/markdown": "md" })[file.type] || "";
       return TARGET_MAP[ext] ? ext : (ext || "unbekannt");
     }
@@ -659,14 +664,22 @@
       return (kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(2)} MB`).replace(".", ",");
     }
 
+    // Ordner und gelöschte Dateien lassen sich zwar ablegen, aber nicht lesen
+    const unreadableText = files => `Nicht lesbar (Ordner oder gelöschte Datei?): ${files.map(f => f.name).join(", ")}`;
+
     async function handleSelectedFile(file) {
       if (!file) return;
       activeVideo?.cancel();
       currentFile = file;
       detectedFormat = null;
       singleSaved = {};
-      const fmt = await detectFormat(file);
+      const fmt = await detectFormat(file).catch(() => null);
       if (currentFile !== file) return; // inzwischen wurde eine andere Datei gewählt
+      if (!fmt) {
+        clearAll();
+        statusEl.textContent = unreadableText([file]);
+        return;
+      }
       detectedFormat = fmt;
 
       statusEl.textContent = "";
@@ -710,6 +723,13 @@
       if (e.dataTransfer.files?.length) {
         handleFiles(e.dataTransfer.files);
       }
+    });
+
+    // Daneben abgelegt würde der Browser die Datei öffnen und die App samt Ergebnissen ersetzen
+    for (const type of ["dragover", "drop"]) window.addEventListener(type, e => {
+      if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      e.preventDefault();
+      if (type === "drop" && !dropZone.inert) handleFiles(e.dataTransfer.files);
     });
 
     // ---- Reiter ----
@@ -801,11 +821,13 @@
       });
     }
 
+    const TOO_BIG = "Bild zu groß für dieses Gerät.";
     function canvasToBmpBlob(canvas) {
       const w = canvas.width;
       const h = canvas.height;
       const ctx = canvas.getContext("2d");
-      const imgData = ctx.getImageData(0, 0, w, h).data;
+      let imgData;
+      try { imgData = ctx.getImageData(0, 0, w, h).data; } catch { throw new Error(TOO_BIG); }
       const rowSize = Math.floor((24 * w + 31) / 32) * 4;
       const pixelArraySize = rowSize * h;
       const fileSize = 54 + pixelArraySize;
@@ -842,8 +864,9 @@
       const iconCanvas = document.createElement("canvas");
       iconCanvas.width = size;
       iconCanvas.height = size;
-      iconCanvas.getContext("2d").drawImage(canvas, 0, 0, size, size);
-      const pngBlob = await new Promise(res => iconCanvas.toBlob(res, "image/png"));
+      const scale = size / Math.max(canvas.width, canvas.height), w = Math.max(1, canvas.width * scale), h = Math.max(1, canvas.height * scale);
+      iconCanvas.getContext("2d").drawImage(canvas, (size - w) / 2, (size - h) / 2, w, h); // Rand bleibt durchsichtig
+      const pngBlob = await encodeCanvas(iconCanvas, "image/png");
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
       const header = new ArrayBuffer(22);
@@ -865,6 +888,7 @@
 
     async function canvasToSvgBlob(canvas) {
       const dataUrl = canvas.toDataURL("image/png");
+      if (!dataUrl.startsWith("data:image/png")) throw new Error(TOO_BIG); // sonst entstünde ein leeres Bild
       const svg = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" width="${canvas.width}" height="${canvas.height}" viewBox="0 0 ${canvas.width} ${canvas.height}">
   <image href="${dataUrl}" width="${canvas.width}" height="${canvas.height}" />
@@ -876,7 +900,7 @@
       const { PDFDocument } = PDFLib;
       const pdfDoc = await PDFDocument.create();
       const canvas = await imageToCanvas(file, null, "#fff"); // berücksichtigt EXIF-Drehung
-      const jb = await new Promise(r => canvas.toBlob(r, "image/jpeg", 0.92));
+      const jb = await encodeCanvas(canvas, "image/jpeg", 0.92);
       const img = await pdfDoc.embedJpg(new Uint8Array(await jb.arrayBuffer()));
       const [pw, ph] = img.width > img.height ? [842, 595] : [595, 842];
       const s = Math.min((pw - 56) / img.width, (ph - 56) / img.height);
@@ -887,7 +911,7 @@
 
     async function imageToDocxBlob(file) {
       const canvas = await imageToCanvas(file, 1200);
-      const pngBlob = await new Promise(res => canvas.toBlob(res, "image/png"));
+      const pngBlob = await encodeCanvas(canvas, "image/png");
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
       const emuPerPx = 9525;
@@ -955,19 +979,35 @@
       return await zip.generateAsync({ type: "blob", mimeType: MIME_TYPES.docx });
     }
 
+    // Zeichentabellen für asiatische PDFs, erst bei Bedarf geladen
+    let cMaps = null;
+    class CMapReader {
+      async fetch({ name }) {
+        cMaps ||= fetch("./lib/cmaps.zip").then(r => r.arrayBuffer()).then(b => JSZip.loadAsync(b)).catch(err => { cMaps = null; throw err; });
+        const entry = (await cMaps).file(`${name}.bcmap`);
+        if (!entry) throw new Error(`Zeichentabelle ${name} fehlt`);
+        return { cMapData: await entry.async("uint8array"), isCompressed: true };
+      }
+    }
+
     async function openPdf(file) {
       pdfjsLib.GlobalWorkerOptions.workerSrc = "./lib/pdf.worker.min.mjs";
       // Kein eval: Eine präparierte PDF darf keinen Code ausführen
-      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false }).promise;
+      return pdfjsLib.getDocument({ data: await file.arrayBuffer(), isEvalSupported: false, CMapReaderFactory: CMapReader }).promise;
     }
 
-    async function pdfToText(file) {
+    // Gibt den Speicher des Dokuments danach frei, auch nach einem Fehler
+    async function withPdf(file, use) {
       const pdf = await openPdf(file);
+      try { return await use(pdf); } finally { pdf.destroy(); }
+    }
+
+    const pdfToText = file => withPdf(file, async pdf => {
       let text = "";
       for (let i = 1; i <= pdf.numPages; i++) {
         const page = await pdf.getPage(i);
         const content = await page.getTextContent();
-        const pageText = content.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join(" ");
+        const pageText = content.items.map(i => i.str + (i.hasEOL ? "\n" : "")).join(""); // pdf.js liefert Leerzeichen als eigene Stücke
         text += `--- Seite ${i} ---
 ${pageText}
 
@@ -975,10 +1015,11 @@ ${pageText}
       }
       if (!text.replace(/--- Seite \d+ ---/g, "").trim()) throw new Error("Kein Text gefunden (evtl. gescanntes PDF) – nutze PDF → PNG/JPG.");
       return text.trim();
-    }
+    });
 
     function escapeXml(str) {
       return str
+        .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|\p{Cs}/gu, "") // in XML verboten, Word hält die Datei sonst für beschädigt
         .replace(/&/g, "&amp;")
         .replace(/</g, "&lt;")
         .replace(/>/g, "&gt;")
@@ -989,7 +1030,7 @@ ${pageText}
     async function textToDocxBlob(plainText) {
       const zip = new JSZip();
       const paragraphs = plainText
-        .split(/\r?\n/)
+        .split(/\r?\n|[\v\f]/)
         .map(line => `<w:p><w:r><w:t xml:space="preserve">${escapeXml(line)}</w:t></w:r></w:p>`)
         .join("");
 
@@ -1018,9 +1059,13 @@ ${pageText}
       pdf.registerFontkit(fontkit);
       _fontBytes = _fontBytes || await (await fetch("./lib/DejaVuSans.ttf")).arrayBuffer();
       const font = await pdf.embedFont(_fontBytes, { subset: true });
+      const known = new Set(font.getCharacterSet()), missing = new Set(plainText.match(/[^\s\p{C}\p{M}]/gu)?.filter(c => !known.has(c.codePointAt(0))));
+      if (missing.size) resultNote = `Diese Zeichen fehlen in der Schrift und damit im PDF: ${[...missing].slice(0, 10).join(" ")}${missing.size > 10 ? " …" : ""}`;
       const size = 11, lh = 15, m = 50, maxW = 595 - 2 * m;
       let page = pdf.addPage([595, 842]), y = 842 - m;
       const wd = t => font.widthOfTextAtSize(t, size);
+      // Mehr Zeichen passen nie in eine Zeile. Lange Texte zu messen ist langsam.
+      const MAX_LINE = 200, fits = t => t.length <= MAX_LINE && wd(t) <= maxW;
       const draw = l => {
         if (y < m) { page = pdf.addPage([595, 842]); y = 842 - m; }
         if (l) page.drawText(l, { x: m, y, size, font });
@@ -1031,12 +1076,13 @@ ${pageText}
         let line = "";
         for (const w of raw.split(" ")) {
           const c = line ? line + " " + w : w;
-          if (wd(c) <= maxW) { line = c; continue; }
+          if (fits(c)) { line = c; continue; }
           if (line) draw(line);
           line = w;
-          while (wd(line) > maxW) {
-            let i = line.length;
-            while (i > 1 && wd(line.slice(0, i)) > maxW) i--;
+          while (!fits(line)) {
+            let i = 1, tooLong = Math.min(line.length, MAX_LINE) + 1;
+            while (tooLong - i > 1) { const middle = (i + tooLong) >> 1; if (wd(line.slice(0, middle)) <= maxW) i = middle; else tooLong = middle; }
+            if (/^[\ud800-\udbff][\udc00-\udfff]/.test(line.slice(i - 1, i + 1))) i += i > 1 ? -1 : 1; // Emojis nicht zerteilen
             draw(line.slice(0, i)); line = line.slice(i);
           }
         }
@@ -1048,6 +1094,9 @@ ${pageText}
     // partial: Der Text ist nur ein Ausschnitt und darf mitten in einem Zeichen enden
     const readText = async (f, partial = false) => {
       const buf = await f.arrayBuffer();
+      const [a, b] = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+      const utf16 = a === 0xff && b === 0xfe ? "utf-16le" : a === 0xfe && b === 0xff ? "utf-16be" : null;
+      if (utf16) return new TextDecoder(utf16).decode(buf, { stream: partial });
       let t;
       try { t = new TextDecoder("utf-8", { fatal: true }).decode(buf, { stream: partial }); }
       catch { t = new TextDecoder("windows-1252").decode(buf); }
@@ -1057,13 +1106,32 @@ ${pageText}
     // Entfernt alles, was beim Öffnen der erzeugten HTML-Datei Code ausführen könnte.
     // SANITIZE_DOM würde Sprungmarken wie id="links" löschen und schützt nur Seiten mit eigenen Skripten.
     const cleanHtml = h => DOMPurify.sanitize(h, { ADD_ATTR: ["target"], ALLOW_UNKNOWN_PROTOCOLS: true, SANITIZE_DOM: false });
+    // Lädt der Inhalt beim Öffnen etwas von fremden Servern? Links zählen nicht, sie laden erst nach dem Antippen.
+    const REMOTE_NOTE = "Die Datei lädt beim Öffnen Bilder oder Stile aus dem Internet, so war es schon im Original.";
+    function loadsRemote(root) {
+      const remote = /^\s*(?:https?:)?\/\//i, css = /(?:url\(|@import)\s*["']?\s*(?:https?:)?\/\//i;
+      return [...root.querySelectorAll("*")].some(e => {
+        const attr = name => e.getAttribute(name) || "", tag = e.localName.toLowerCase();
+        return ["src", "poster", "background"].some(a => remote.test(attr(a))) || attr("srcset").split(",").some(s => remote.test(s))
+          || (/^(image|feimage)$/.test(tag) && (remote.test(attr("href")) || remote.test(attr("xlink:href"))))
+          || css.test(attr("style")) || (tag === "style" && css.test(e.textContent));
+      });
+    }
+    // Fertige HTML-Datei aus bereinigtem Inhalt
+    function htmlDocument(body) {
+      if (loadsRemote(new DOMParser().parseFromString(body, "text/html"))) resultNote = REMOTE_NOTE;
+      return wrapHtml(body);
+    }
     // Nur der reine Text wird weiterverwendet, deshalb darf außer Skripten und Stilen kein Inhalt verloren gehen
     const htmlToText = h => {
       const body = DOMPurify.sanitize(h, { RETURN_DOM: true, SAFE_FOR_XML: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] });
+      body.querySelectorAll("td,th").forEach(e => { if (e.nextElementSibling) e.after("\t"); });
       body.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
       return (body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
     };
-    const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(h);
+    // Skripte, Stile und javascript:-Links entfernen, manche Markdown-Programme würden sie ausführen
+    const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(DOMPurify.sanitize(h, {
+      RETURN_DOM: true, ALLOW_UNKNOWN_PROTOCOLS: true, SAFE_FOR_XML: false, SANITIZE_DOM: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] }));
     function parseCsv(t) {
       // Trennzeichen in Anführungszeichen zählen nicht mit
       const first = t.slice(0, 65536).replace(/(^|[;,\t\r\n])[ ]*"(?:[^"]|"")*"/g, "$1").split(/[\r\n]/)[0];
@@ -1107,6 +1175,7 @@ ${pageText}
     }
     // Excel führt Texte, die so beginnen, als Formel aus. Zahlen wie -5 bleiben unverändert.
     const csvSafe = v => /^[=+\-@\t\r\n]/.test(v) && !/^[+-]?\d+([.,]\d+)?(e[+-]?\d+)?$/i.test(v) ? "'" + v : v;
+    const CSV_BOM = "\uFEFF"; // ohne diese Kennung am Anfang zeigt Excel Umlaute falsch an
     const toCsv = (rows, safe = csvSafe) => rows.map(r => r.map(v => {
       const s = safe(String(v));
       return /[";\r\n,]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
@@ -1114,7 +1183,7 @@ ${pageText}
 
     // ---------- Vorschau ----------
     // Große Dateien werden nur angeschnitten oder gar nicht angezeigt, damit das Handy nicht hängt
-    const PREVIEW_TEXT = 64 * 1024, PREVIEW_HTML = 2 * 1024 * 1024, PREVIEW_ZIP = 50 * 1024 * 1024;
+    const PREVIEW_TEXT = 64 * 1024, PREVIEW_HTML = 2 * 1024 * 1024, PREVIEW_ZIP = 50 * 1024 * 1024, PREVIEW_UNZIPPED = 100 * 1024 * 1024;
     const PREVIEW_ROWS = 50, PREVIEW_COLS = 20;
 
     function el(tag, className, text) {
@@ -1186,9 +1255,8 @@ ${pageText}
       return box;
     }
 
-    async function previewPdf(blob, setInfo) {
-      const pdf = await openPdf(blob);
-      try {
+    function previewPdf(blob, setInfo) {
+      return withPdf(blob, async pdf => {
         const page = await pdf.getPage(1), size = page.getViewport({ scale: 1 });
         const viewport = page.getViewport({ scale: Math.min(1200 / size.width, 1800 / size.height) });
         const canvas = el("canvas", "preview-item");
@@ -1198,9 +1266,22 @@ ${pageText}
         await page.render({ canvasContext: ctx, viewport }).promise;
         setInfo(pdf.numPages === 1 ? "1 Seite" : `Seite 1 von ${pdf.numPages}`);
         return canvas;
-      } finally {
-        pdf.destroy();
+      });
+    }
+
+    // Wird der Inhalt entpackt größer als max? Zählt beim Entpacken mit, denn die Größenangaben im ZIP können lügen.
+    async function unzipsTo(blob, max) {
+      if (blob.size > PREVIEW_ZIP) return true;
+      let total = 0;
+      for (const entry of Object.values((await JSZip.loadAsync(blob)).files)) {
+        if (!entry.dir) await new Promise((resolve, reject) => {
+          const stream = entry.internalStream("uint8array");
+          stream.on("data", chunk => { total += chunk.length; if (total > max) { stream.pause(); resolve(); } })
+            .on("error", reject).on("end", resolve).resume();
+        });
+        if (total > max) return true;
       }
+      return false;
     }
 
     async function previewZip(blob, setInfo) {
@@ -1222,6 +1303,7 @@ ${pageText}
       if (fmt === "pdf") return await previewPdf(blob, setInfo);
       if (fmt === "zip") return await previewZip(blob, setInfo);
       if (fmt === "docx") {
+        if (await unzipsTo(blob, PREVIEW_UNZIPPED)) throw new Error("Dokument zu groß für die Vorschau");
         setInfo("Layout kann in Word abweichen");
         return previewFrame(wrapHtml((await mammoth.convertToHtml({ arrayBuffer: await blob.arrayBuffer() })).value));
       }
@@ -1365,13 +1447,13 @@ ${pageText}
         // Speicher bald wieder freigeben, auf dem iPhone ist er knapp
         if (!--webpJobs) webpIdle = setTimeout(closeWebpWorker, 5000);
       }
-      throw new Error("Bild zu groß für dieses Gerät.");
+      throw new Error(TOO_BIG);
     }
 
     async function encodeCanvas(canvas, mime, quality) {
       if (mime === "image/webp" && !nativeWebp) return await encodeWebp(canvas, quality);
       const out = await new Promise(res => canvas.toBlob(res, mime, quality));
-      if (!out) throw new Error("Bild zu groß für dieses Gerät.");
+      if (!out) throw new Error(TOO_BIG);
       if (mime === "image/webp" && out.type !== mime) {
         nativeWebp = false;
         return await encodeWebp(canvas, quality);
@@ -1661,10 +1743,13 @@ ${pageText}
       const max = (d.match(number) || []).reduce((n, v) => Math.max(n, Math.abs(v)), 0);
       if (!max) return d;
       const digits = Math.min(10, Math.max(0, Math.ceil(Math.log10(steps / max))));
+      let last = "";
       return d.replace(number, (v, at) => {
-        const out = String(Number(Number(v).toFixed(digits)));
-        if (out.length >= v.length) return v;
-        return /[\d.]/.test(d[at - 1] || "") && !out.startsWith("-") ? " " + out : out;
+        const short = String(Number(Number(v).toFixed(digits))), out = short.length < v.length ? short : v;
+        // „1.999.5“ sind zwei Zahlen: Ohne Leerzeichen würde aus 2 und .5 die Zahl 2.5
+        const joins = /[\d.]/.test(d[at - 1] || "") && !out.startsWith("-") && !(out.startsWith(".") && /[.e]/i.test(last));
+        last = out;
+        return joins ? " " + out : out;
       });
     }
 
@@ -1698,6 +1783,7 @@ ${pageText}
       const { svg, active } = cleanSvg(await readText(file));
       if (!svg) throw new Error("Das SVG ist beschädigt.");
       if (active) resultNote = "⚠️ Aus dem SVG wurden Skripte oder eingebettetes HTML entfernt. Prüfe, ob es noch richtig aussieht.";
+      if (loadsRemote(svg)) resultNote = `${resultNote} ${REMOTE_NOTE}`.trim();
       const walker = svg.ownerDocument.createTreeWalker(svg, 0x4), junk = []; // nur Text
       while (walker.nextNode()) {
         const n = walker.currentNode;
@@ -1850,6 +1936,26 @@ ${pageText}
       return out;
     }
 
+    async function pdfToImages(pdf, file, target, quality) {
+      const zip = new JSZip(), base = file.name.replace(/\.[^.]+$/, "");
+      const mime = target === "png" ? "image/png" : "image/jpeg";
+      for (let i = 1; i <= pdf.numPages; i++) {
+        statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
+        const p = await pdf.getPage(i), page = p.getViewport({ scale: 1 });
+        const scale = Math.min(2, MAX_SIDE / Math.max(page.width, page.height), Math.sqrt(MAX_PIXELS / (page.width * page.height)));
+        if (scale < 2) resultNote = "Sehr große Seiten wurden verkleinert, weil das Bild sonst zu groß wäre.";
+        const vp = p.getViewport({ scale });
+        const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
+        const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
+        await p.render({ canvasContext: x, viewport: vp }).promise;
+        const bl = await encodeCanvas(c, mime, quality); // meldet einen Fehler statt ein leeres Bild zu liefern
+        if (pdf.numPages === 1) return bl;
+        zip.file(`${base}_${String(i).padStart(3, "0")}.${target}`, bl);
+      }
+      forceExt = "zip";
+      return await zip.generateAsync({ type: "blob" });
+    }
+
     async function buildOutputBlob(target, file = currentFile, src = detectedFormat) {
       const quality = Number(qualityRange.value) / 100;
 
@@ -1864,7 +1970,7 @@ ${pageText}
 
       if (["png", "jpg", "webp", "bmp", "gif", "svg"].includes(src)) {
         if (src === "svg" && target === "txt") {
-          return new Blob([await file.text()], { type: "text/plain;charset=utf-8" });
+          return new Blob([await readText(file)], { type: "text/plain;charset=utf-8" });
         }
         if (target === "pdf") return await imageToPdfBlob(file);
         if (target === "docx") return await imageToDocxBlob(file);
@@ -1880,21 +1986,7 @@ ${pageText}
 
       if (src === "pdf") {
         if (target === "png" || target === "jpg") {
-          const pdf = await openPdf(file);
-          const zip = new JSZip(), base = file.name.replace(/\.[^.]+$/, "");
-          const mime = target === "png" ? "image/png" : "image/jpeg";
-          for (let i = 1; i <= pdf.numPages; i++) {
-            statusEl.textContent = `Seite ${i}/${pdf.numPages} ...`;
-            const p = await pdf.getPage(i), vp = p.getViewport({ scale: 2 });
-            const c = document.createElement("canvas"); c.width = vp.width; c.height = vp.height;
-            const x = c.getContext("2d"); x.fillStyle = "#fff"; x.fillRect(0, 0, c.width, c.height);
-            await p.render({ canvasContext: x, viewport: vp }).promise;
-            const bl = await new Promise(r => c.toBlob(r, mime, quality));
-            if (pdf.numPages === 1) return bl;
-            zip.file(`${base}_${String(i).padStart(3, "0")}.${target}`, bl);
-          }
-          forceExt = "zip";
-          return await zip.generateAsync({ type: "blob" });
+          return await withPdf(file, pdf => pdfToImages(pdf, file, target, quality));
         }
         const text = await pdfToText(file);
         if (target === "docx") return await textToDocxBlob(text);
@@ -1907,7 +1999,7 @@ ${pageText}
         if (target === "html" || target === "md") {
           const h = (await mammoth.convertToHtml({ arrayBuffer: ab })).value;
           return target === "html"
-            ? new Blob([wrapHtml(cleanHtml(h))], { type: "text/html;charset=utf-8" })
+            ? new Blob([htmlDocument(cleanHtml(h))], { type: "text/html;charset=utf-8" })
             : new Blob([htmlToMd(h)], { type: "text/markdown;charset=utf-8" });
         }
         return new Blob([(await mammoth.extractRawText({ arrayBuffer: ab })).value], { type: "text/plain;charset=utf-8" });
@@ -1926,12 +2018,12 @@ ${pageText}
           text = rows.map(r => r.join("\t")).join("\n");
         } else if (src === "json") {
           const o = parseJson(raw);
-          if (target === "csv") return T(toCsv(jsonToRows(o)), "text/csv");
+          if (target === "csv") return T(CSV_BOM + toCsv(jsonToRows(o)), "text/csv");
           text = JSON.stringify(o, null, 2);
           html = "<pre>" + escapeHtml(text) + "</pre>";
         } else { text = raw; html = "<pre>" + escapeHtml(raw) + "</pre>"; }
         if (text === undefined) text = htmlToText(html);
-        if (target === "html") return T(wrapHtml(src === "md" ? cleanHtml(html) : html), "text/html");
+        if (target === "html") return T(src === "md" ? htmlDocument(cleanHtml(html)) : wrapHtml(html), "text/html");
         if (target === "md") return T(src === "html" ? htmlToMd(html) : text, "text/markdown");
         if (target === "docx") return await textToDocxBlob(text);
         if (target === "pdf") return await textToPdfBlob(text);
@@ -2063,7 +2155,7 @@ ${pageText}
       a.remove();
     }
 
-    async function saveWithFolderPicker(blob, filename, ext) {
+    async function saveWithFolderPicker(blob, filename, ext, before) {
       if (hasPicker()) {
         try {
           const mime = MIME_TYPES[ext] || blob.type || "application/octet-stream";
@@ -2087,7 +2179,7 @@ ${pageText}
           console.warn("showSaveFilePicker nicht verfügbar/blockiert, nutze Standard-Download:", err);
         }
       }
-      triggerDownload(blob, filename);
+      triggerDownload(blob, filename, before);
       statusEl.textContent = "Ordner-Auswahl in dieser Browser-Umgebung blockiert – Standard-Download gestartet.";
       return false;
     }
@@ -2102,33 +2194,28 @@ ${pageText}
     function runConversion(useFolderPicker) {
       if (mode === "merge") return runMerge();
       if (queueMode) return runQueue();
-      return singleRun = convertSingle(useFolderPicker);
+      if (!currentFile || !detectedFormat) return;
+      return singleRun = convertSingle(useFolderPicker, singleRun);
     }
 
-    async function convertSingle(useFolderPicker) {
-      if (!currentFile || !detectedFormat) return;
+    // previous: Läuft noch die Konvertierung einer inzwischen ersetzten Datei, wird sie erst abgewartet
+    async function convertSingle(useFolderPicker, previous) {
+      const job = singleJob = {};
       const file = currentFile, target = targetSelect.value, src = detectedFormat;
       const compress = target === "compress", ext = compress ? COMPRESS_EXT[src] : target;
       let outName = outputName(file, src, target);
-      forceExt = null; resultNote = "";
-      let handle = null;
-      // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
-      if (useFolderPicker && hasPicker() && !(src === "pdf" && (target === "png" || target === "jpg"))) {
-        try {
-          handle = await window.showSaveFilePicker({ suggestedName: outName,
-            types: [{ description: ext.toUpperCase() + "-Datei", accept: { [MIME_TYPES[ext]]: ["." + ext] } }] });
-        } catch (err) {
-          if (err && err.name === "AbortError") { statusEl.textContent = "Speichern abgebrochen."; return; }
-        }
-      }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
       lockTabs(true);
-      const settings = settingsKey(target), saved = singleSaved;
+      const saved = singleSaved;
       statusEl.textContent = compress ? "Wird komprimiert..." : "Wird konvertiert...";
       const before = compress ? file.size : 0, isVideo = VIDEO_FORMATS.includes(src);
       let finished = false;
-      if (isVideo) await background("start", file.name);
       try {
+        await previous;
+        if (currentFile !== file) return;
+        forceExt = null; resultNote = "";
+        const settings = settingsKey(target);
+        if (isVideo) await background("start", file.name);
         const outBlob = await buildOutputBlob(target, file, src);
         if (currentFile !== file) return; // inzwischen entfernt, ersetzt oder in der Warteschlange
         if (forceExt) outName = outputName(file, src, target, forceExt);
@@ -2136,9 +2223,11 @@ ${pageText}
         saved[mode] = { state: "done", note: resultNote, blob: outBlob, name: outName, settings };
         updateResultUI(outBlob, outName, before);
         showPreview(resultPreview, "Nachher", outBlob, forceExt || ext);
-        if (handle) {
-          const w = await handle.createWritable(); await w.write(outBlob); await w.close();
-          statusEl.textContent = `Gespeichert: ${handle.name}`;
+        // Dialog erst jetzt: Er kann die gewählte Datei sofort leeren, und das könnte auch das Original sein
+        if (useFolderPicker && hasPicker()) {
+          // Der Browser öffnet den Dialog nur kurz nach einem Klick
+          if (navigator.userActivation?.isActive === false) statusEl.textContent = "Fertig. Wähle jetzt unten den Speicherort.";
+          else await saveWithFolderPicker(outBlob, outName, forceExt || ext, before);
         } else if (isNative() || savesByShare()) {
           statusEl.textContent = `Fertig: ${outName}`;
         } else {
@@ -2150,8 +2239,10 @@ ${pageText}
         if (currentFile === file) statusEl.textContent = err.message === "Abgebrochen." ? err.message : `Fehler: ${err.message || err}`;
       } finally {
         if (isVideo && !queueRunning) await background("stop", document.hidden && finished && `${file.name}. Tippen zum Speichern.`);
-        convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
-        lockTabs(queueRunning);
+        if (singleJob === job) { // sonst arbeitet schon die nächste Konvertierung
+          convertBtn.disabled = saveAsBtn.disabled = queueRunning || !targetSelect.value;
+          lockTabs(queueRunning);
+        }
       }
     }
 
@@ -2172,16 +2263,18 @@ ${pageText}
         dropTitle.textContent = "Weitere Dateien hinzufügen";
       }
       const list = queue; // „Liste leeren“ legt eine neue an
-      const items = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file), ...NO_RESULT, saved: {} })));
+      const found = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file).catch(() => null), ...NO_RESULT, saved: {} })));
       if (list !== queue) return;
+      const items = found.filter(i => i.fmt), unreadable = found.filter(i => !i.fmt).map(i => i.file);
       for (const item of items) {
         queue.push(item);
         item.row = el("li", "queue-item");
         renderItem(item);
       }
       queueList.append(...items.map(i => i.row));
-      listChanged();
-      refreshQueue();
+      if (items.length) listChanged();
+      if (queue.length || queueRunning) refreshQueue(); else clearAll();
+      if (unreadable.length) statusEl.textContent = unreadableText(unreadable);
     }
 
     function renderItem(item) {
@@ -2449,7 +2542,11 @@ ${pageText}
         await step(item);
         let blob = item.file;
         if (IMAGE_FORMATS.includes(item.fmt)) blob = await imageToPdfBlob(item.file);
-        else if (item.fmt !== "pdf") blob = await textToPdfBlob(await textOf(item));
+        else if (item.fmt !== "pdf") {
+          resultNote = "";
+          blob = await textToPdfBlob(await textOf(item));
+          if (resultNote) notes.add(`${resultNote} (${item.file.name}).`);
+        }
         if (["docx", "html", "md"].includes(item.fmt)) notes.add("Aus Word-, HTML- und Markdown-Dateien wurde nur der Text übernommen.");
         const doc = await loadPdf(blob, "zusammenschneiden");
         if (doc.catalog.has(PDFLib.PDFName.of("AcroForm"))) notes.add("Formulare und digitale Signaturen funktionieren im neuen PDF nicht mehr.");
@@ -2521,7 +2618,7 @@ ${pageText}
         else parts.push(fmt === "csv" ? data : jsonToRows(data).map(r => r.map(v => csvSafe(String(v)))));
       }
       await step(null);
-      const text = target === "json" ? JSON.stringify(parts, null, 2) : toCsv(mergeRows(parts), v => v); // vorhandene CSV-Werte bleiben unverändert
+      const text = target === "json" ? JSON.stringify(parts, null, 2) : CSV_BOM + toCsv(mergeRows(parts), v => v); // vorhandene CSV-Werte bleiben unverändert
       return new Blob([text], { type: `${MIME_TYPES[target]};charset=utf-8` });
     }
 
