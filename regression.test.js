@@ -110,3 +110,23 @@ test('#55 PDFs werden nach dem Lesen freigegeben, auch nach einem Fehler', async
     assert.equal(h.st.pdfDestroyed, 1, `${target} ${mode}`);
   }
 });
+test('#56 Neben dem Feld abgelegte Dateien werden übernommen statt vom Browser geöffnet', async () => {
+  const fire = (type, dataTransfer, target = h.doc.querySelector('h1')) => {
+    const e = new h.win.Event(type, { bubbles: true, cancelable: true });
+    e.dataTransfer = dataTransfer; target.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  const files = [await h.sample('txt')], types = ['Files'];
+  assert.equal(fire('dragover', { types }), true);
+  assert.equal(fire('dragover', { types: ['text/plain'] }), false);
+  assert.equal(fire('drop', { types, files }), true);
+  await h.tick();
+  assert.equal(h.get('currentFile').name, 'a.txt');
+  h.el('dropZone').inert = true; // gesperrt, solange zusammengeschnitten wird
+  assert.equal(fire('drop', { types, files: [await h.sample('md')] }), true);
+  h.el('dropZone').inert = false;
+  fire('drop', { types, files: [await h.sample('csv')] }, h.el('dropZone')); // im Feld nur einmal
+  await h.tick();
+  assert.equal(h.get('currentFile').name, 'a.csv');
+  assert.equal(h.get('queueMode'), false);
+});

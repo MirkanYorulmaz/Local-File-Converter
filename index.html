@@ -720,6 +720,13 @@
       }
     });
 
+    // Daneben abgelegt würde der Browser die Datei öffnen und die App samt Ergebnissen ersetzen
+    for (const type of ["dragover", "drop"]) window.addEventListener(type, e => {
+      if (e.defaultPrevented || ![...(e.dataTransfer?.types || [])].includes("Files")) return;
+      e.preventDefault();
+      if (type === "drop" && !dropZone.inert) handleFiles(e.dataTransfer.files);
+    });
+
     // ---- Reiter ----
     // Die Dateien gelten für alle Reiter, Ergebnisse merkt sich jeder Reiter selbst
     const lockTabs = on => tabs.forEach(t => { t.disabled = on; });
