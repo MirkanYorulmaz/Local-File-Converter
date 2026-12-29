@@ -86,3 +86,17 @@ test('#52 Dateiwechsel während PDF → Bild: die zweite Konvertierung behält i
   assert.equal(h.el('convertBtn').disabled, false);
   assert.equal(h.st.clicks.length, 1);
 });
+test('#53 Unlesbare Dateien und Ordner blockieren die übrige Auswahl nicht', async () => {
+  const folder = () => { const f = h.file('', 'ordner'); f.slice = () => ({ arrayBuffer: async () => { throw new Error('NotFoundError'); } }); return f; };
+  await h.win.handleFiles([folder()]);
+  assert.match(status(), /Nicht lesbar.*ordner/);
+  assert.equal(h.el('convertBtn').disabled, true);
+  await h.win.handleFiles([folder(), folder()]);
+  assert.match(status(), /Nicht lesbar/);
+  assert.equal(h.get('queueMode'), false);
+  await h.pick(await h.sample('txt'));
+  await h.win.handleFiles([await h.sample('md'), folder()], true);
+  assert.deepEqual(h.plain(h.get('queue.map(i => i.file.name)')), ['a.txt', 'a.md']);
+  assert.match(status(), /Nicht lesbar.*ordner/);
+  assert.equal(h.el('convertBtn').disabled, false);
+});

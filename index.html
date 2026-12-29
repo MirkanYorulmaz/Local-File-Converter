@@ -659,14 +659,22 @@
       return (kb < 1024 ? `${kb.toFixed(1)} KB` : `${(kb / 1024).toFixed(2)} MB`).replace(".", ",");
     }
 
+    // Ordner und gelöschte Dateien lassen sich zwar ablegen, aber nicht lesen
+    const unreadableText = files => `Nicht lesbar (Ordner oder gelöschte Datei?): ${files.map(f => f.name).join(", ")}`;
+
     async function handleSelectedFile(file) {
       if (!file) return;
       activeVideo?.cancel();
       currentFile = file;
       detectedFormat = null;
       singleSaved = {};
-      const fmt = await detectFormat(file);
+      const fmt = await detectFormat(file).catch(() => null);
       if (currentFile !== file) return; // inzwischen wurde eine andere Datei gewählt
+      if (!fmt) {
+        clearAll();
+        statusEl.textContent = unreadableText([file]);
+        return;
+      }
       detectedFormat = fmt;
 
       statusEl.textContent = "";
@@ -2198,16 +2206,18 @@ ${pageText}
         dropTitle.textContent = "Weitere Dateien hinzufügen";
       }
       const list = queue; // „Liste leeren“ legt eine neue an
-      const items = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file), ...NO_RESULT, saved: {} })));
+      const found = await Promise.all(files.map(async file => ({ file, fmt: await detectFormat(file).catch(() => null), ...NO_RESULT, saved: {} })));
       if (list !== queue) return;
+      const items = found.filter(i => i.fmt), unreadable = found.filter(i => !i.fmt).map(i => i.file);
       for (const item of items) {
         queue.push(item);
         item.row = el("li", "queue-item");
         renderItem(item);
       }
       queueList.append(...items.map(i => i.row));
-      listChanged();
-      refreshQueue();
+      if (items.length) listChanged();
+      if (queue.length || queueRunning) refreshQueue(); else clearAll();
+      if (unreadable.length) statusEl.textContent = unreadableText(unreadable);
     }
 
     function renderItem(item) {
