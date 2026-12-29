@@ -1067,6 +1067,7 @@ ${pageText}
     // Nur der reine Text wird weiterverwendet, deshalb darf außer Skripten und Stilen kein Inhalt verloren gehen
     const htmlToText = h => {
       const body = DOMPurify.sanitize(h, { RETURN_DOM: true, SAFE_FOR_XML: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] });
+      body.querySelectorAll("td,th").forEach(e => { if (e.nextElementSibling) e.after("\t"); });
       body.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
       return (body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
     };

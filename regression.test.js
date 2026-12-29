@@ -48,3 +48,8 @@ test('#47 UTF-16 mit BOM wird in beiden Byte-Reihenfolgen erkannt', async () => 
   assert.equal(await h.get('readText')(h.file(le.subarray(0, 7), 'a.txt'), true), 'Gr'); // Ausschnitt endet mitten im Zeichen
   for (const short of ['', 'x']) assert.equal(await h.get('readText')(h.file(short, 'a.txt')), short);
 });
+test('#48 HTML/MD → TXT: Tabellenzellen sind durch Tabulatoren getrennt', async () => {
+  const html = '<table><tr><th>Name</th><th>Alter</th></tr><tr><td>Max</td><td>30</td></tr></table>';
+  assert.equal(await text(await h.convert(h.file(html, 'a.html'), 'txt')), 'Name\tAlter\nMax\t30');
+  assert.match(await text(await h.convert(h.file('|a|b|\n|-|-|\n|1|2|', 'a.md'), 'txt')), /a\t\s*b[\s\S]*1\t\s*2/);
+});
