@@ -130,3 +130,8 @@ test('#56 Neben dem Feld abgelegte Dateien werden übernommen statt vom Browser 
   assert.equal(h.get('currentFile').name, 'a.csv');
   assert.equal(h.get('queueMode'), false);
 });
+test('#57 ICO behält das Seitenverhältnis und zentriert das Bild', async () => {
+  h.st.image = { w: 400, h: 100 };
+  await h.convert(await h.sample('png'), 'ico');
+  assert.deepEqual(h.plain(h.st.ctxs.at(-1).draws[0].slice(1)), [0, 24, 64, 16]);
+});

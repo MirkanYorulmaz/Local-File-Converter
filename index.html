@@ -857,7 +857,8 @@
       const iconCanvas = document.createElement("canvas");
       iconCanvas.width = size;
       iconCanvas.height = size;
-      iconCanvas.getContext("2d").drawImage(canvas, 0, 0, size, size);
+      const scale = size / Math.max(canvas.width, canvas.height), w = Math.max(1, canvas.width * scale), h = Math.max(1, canvas.height * scale);
+      iconCanvas.getContext("2d").drawImage(canvas, (size - w) / 2, (size - h) / 2, w, h); // Rand bleibt durchsichtig
       const pngBlob = await new Promise(res => iconCanvas.toBlob(res, "image/png"));
       const pngBytes = new Uint8Array(await pngBlob.arrayBuffer());
 
