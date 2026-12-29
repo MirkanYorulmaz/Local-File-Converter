@@ -6,7 +6,8 @@ const { createHash } = require('crypto');
 const file = path.join(__dirname, 'index.html');
 
 function withHash(html) {
-  const code = html.replace(/\r\n?/g, '\n').match(/<script>([\s\S]*?)<\/script>/)[1]; // der Browser rechnet immer mit \n
+  const text = html.replace(/\r\n?/g, '\n'); // der Browser rechnet immer mit \n
+  const start = text.indexOf('<script>') + '<script>'.length, code = text.slice(start, text.indexOf('</script>', start));
   const hash = `'sha256-${createHash('sha256').update(code).digest('base64')}'`;
   return html.replace(/(script-src 'self') '[^']+'/, (all, start) => `${start} ${hash}`);
 }

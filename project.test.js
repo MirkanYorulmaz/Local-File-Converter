@@ -26,8 +26,8 @@ test('#64 CSP erlaubt nur das eigene Skript, der Hash ist aktuell (sonst: npm ru
   const { withHash } = require('./csp');
   assert.doesNotMatch(html.match(/script-src [^;]+/)[0], /unsafe-inline/);
   assert.equal(withHash(html), html);
-  assert.equal(html.match(/<script>/g).length, 1);
-  assert.match(withHash(html.replace(/\r?\n/g, '\r\n')), new RegExp(html.match(/sha256-[^']+/)[0].replace(/[+/]/g, '\\$&'))); // auch mit Windows-Zeilenenden
+  assert.equal(html.toLowerCase().split('<script>').length, 2); // genau ein eingebettetes Skript
+  assert.ok(withHash(html.replace(/\r?\n/g, '\r\n')).includes(html.match(/sha256-[^']+/)[0])); // auch mit Windows-Zeilenenden
 });
 test('pdf.js ist nicht von GHSA-wgrm-67xf-hhpq betroffen (ab 4.2.67) und passt zum Worker', () => {
   const version = f => fs.readFileSync(here(f), 'utf8').match(/(?:const \w+|,\w+)=\"(\d+\.\d+\.\d+)\"/)[1];
