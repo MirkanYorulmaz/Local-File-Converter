@@ -16,9 +16,11 @@ self.addEventListener("activate", e => {
 self.addEventListener("fetch", e => {
   const r = e.request;
   if (r.method !== "GET" || new URL(r.url).origin !== location.origin) return;
-  e.respondWith(fetch(r).then(res => {
+  e.respondWith(fetch(r).then(async res => {
+    // Fehlerseiten nicht speichern, sonst ersetzen sie offline die App
+    if (res.status !== 200) return (await caches.match(r)) || res;
     const copy = res.clone();
-    caches.open(CACHE).then(c => c.put(r, copy));
+    e.waitUntil(caches.open(CACHE).then(c => c.put(r, copy)).catch(() => {}));
     return res;
   }).catch(() => caches.match(r)));
 });
