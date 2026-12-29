@@ -18,3 +18,10 @@ test('#42 SVG-Pfade: ohne Leerzeichen geschriebene Zahlen bleiben beim Runden ge
       after.forEach((n, i) => assert.ok(Math.abs(n - before[i]) <= 100 / steps, `${d} mit ${steps}: ${before[i]} → ${n}`));
     }
 });
+test('#43 PDF → Bild: nicht erzeugbare Seite ist ein Fehler statt einer leeren Datei', async () => {
+  h.st.pdfPages = [[{ str: 'a' }], [{ str: 'b' }]];
+  h.st.canvasMode = 'null';
+  await h.run(await h.sample('pdf'), 'png');
+  assert.equal(status(), 'Fehler: Bild zu groß für dieses Gerät.');
+  assert.equal(h.st.clicks.length, 0);
+});

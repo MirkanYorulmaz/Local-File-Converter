@@ -8,6 +8,7 @@ const http = require('http');
 const path = require('path');
 const { chromium } = require('playwright-core');
 const JSZip = require('./lib/jszip.min.js');
+const { PDFDocument } = require('./lib/pdf-lib.min.js');
 
 const executablePath = [process.env.CHROME_PATH, '/opt/pw-browsers/chromium', '/usr/bin/google-chrome', '/usr/bin/chromium',
   '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe']
@@ -458,4 +459,13 @@ test('Chrome: lange Dateinamen und breite Tabellen machen die Seite am Handy nic
   } finally {
     await phone.close();
   }
+});
+test('#43 Chrome: PDF → PNG verkleinert riesige Seiten, statt leere Bilder zu liefern', opts, async () => {
+  const doc = await PDFDocument.create();
+  doc.addPage([200, 200]); doc.addPage([14400, 14400]);
+  const zip = await JSZip.loadAsync(await convert('plan.pdf', Buffer.from(await doc.save()), 'png'));
+  const large = await decode(await zip.file('plan_002.png').async('nodebuffer'), 'image/png');
+  assert.ok(large.w > 5000 && large.w * large.h <= 50e6, `${large.w} × ${large.h}`);
+  assert.equal((await decode(await zip.file('plan_001.png').async('nodebuffer'), 'image/png')).w, 400);
+  assert.match(await page.evaluate(() => resultNote), /verkleinert/);
 });
