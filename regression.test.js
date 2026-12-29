@@ -166,3 +166,10 @@ test('#61 Zu große Bilder melden in jedem Zielformat denselben verständlichen 
   for (const t of ['jpg', 'webp', 'pdf', 'docx', 'ico', 'bmp', 'svg'])
     await assert.rejects(h.convert(await h.sample('png'), t), { message: 'Bild zu groß für dieses Gerät.' }, t);
 });
+test('#62 HTML → MD übernimmt keine Skripte, Stile und javascript:-Links', async () => {
+  const html = '<h1>T</h1><script>alert(1)</script><style>p{color:red}</style><p><a href="javascript:alert(2)">böse</a> <a href="https://example.com/a">gut</a> <b>fett</b></p><pre><code>&lt;script&gt;x&lt;/script&gt;</code></pre>';
+  const md = await text(await h.convert(h.file(html, 'a.html'), 'md'));
+  assert.doesNotMatch(md, /alert|javascript|color/);
+  assert.match(md, /^# T\n\nböse \[gut\]\(https:\/\/example\.com\/a\) \*\*fett\*\*/);
+  assert.match(md, /<script>x<\/script>/); // Beispielcode im Text bleibt
+});

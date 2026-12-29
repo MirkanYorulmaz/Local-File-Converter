@@ -1113,7 +1113,9 @@ ${pageText}
       body.querySelectorAll("p,div,br,li,h1,h2,h3,h4,h5,h6,tr,pre").forEach(e => e.after("\n"));
       return (body.textContent || "").replace(/\n{3,}/g, "\n\n").trim();
     };
-    const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(h);
+    // Skripte, Stile und javascript:-Links entfernen, manche Markdown-Programme würden sie ausführen
+    const htmlToMd = h => new TurndownService({ headingStyle: "atx" }).turndown(DOMPurify.sanitize(h, {
+      RETURN_DOM: true, ALLOW_UNKNOWN_PROTOCOLS: true, SAFE_FOR_XML: false, SANITIZE_DOM: false, FORBID_TAGS: ["style"], FORBID_CONTENTS: ["script", "style"] }));
     function parseCsv(t) {
       // Trennzeichen in Anführungszeichen zählen nicht mit
       const first = t.slice(0, 65536).replace(/(^|[;,\t\r\n])[ ]*"(?:[^"]|"")*"/g, "$1").split(/[\r\n]/)[0];
