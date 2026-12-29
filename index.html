@@ -2070,7 +2070,7 @@ ${pageText}
       a.remove();
     }
 
-    async function saveWithFolderPicker(blob, filename, ext) {
+    async function saveWithFolderPicker(blob, filename, ext, before) {
       if (hasPicker()) {
         try {
           const mime = MIME_TYPES[ext] || blob.type || "application/octet-stream";
@@ -2094,7 +2094,7 @@ ${pageText}
           console.warn("showSaveFilePicker nicht verfügbar/blockiert, nutze Standard-Download:", err);
         }
       }
-      triggerDownload(blob, filename);
+      triggerDownload(blob, filename, before);
       statusEl.textContent = "Ordner-Auswahl in dieser Browser-Umgebung blockiert – Standard-Download gestartet.";
       return false;
     }
@@ -2118,16 +2118,6 @@ ${pageText}
       const compress = target === "compress", ext = compress ? COMPRESS_EXT[src] : target;
       let outName = outputName(file, src, target);
       forceExt = null; resultNote = "";
-      let handle = null;
-      // Dialog VOR der Konvertierung öffnen (braucht frische Nutzer-Geste)
-      if (useFolderPicker && hasPicker() && !(src === "pdf" && (target === "png" || target === "jpg"))) {
-        try {
-          handle = await window.showSaveFilePicker({ suggestedName: outName,
-            types: [{ description: ext.toUpperCase() + "-Datei", accept: { [MIME_TYPES[ext]]: ["." + ext] } }] });
-        } catch (err) {
-          if (err && err.name === "AbortError") { statusEl.textContent = "Speichern abgebrochen."; return; }
-        }
-      }
       convertBtn.disabled = true; saveAsBtn.disabled = true;
       lockTabs(true);
       const settings = settingsKey(target), saved = singleSaved;
@@ -2143,9 +2133,11 @@ ${pageText}
         saved[mode] = { state: "done", note: resultNote, blob: outBlob, name: outName, settings };
         updateResultUI(outBlob, outName, before);
         showPreview(resultPreview, "Nachher", outBlob, forceExt || ext);
-        if (handle) {
-          const w = await handle.createWritable(); await w.write(outBlob); await w.close();
-          statusEl.textContent = `Gespeichert: ${handle.name}`;
+        // Dialog erst jetzt: Er kann die gewählte Datei sofort leeren, und das könnte auch das Original sein
+        if (useFolderPicker && hasPicker()) {
+          // Der Browser öffnet den Dialog nur kurz nach einem Klick
+          if (navigator.userActivation?.isActive === false) statusEl.textContent = "Fertig. Wähle jetzt unten den Speicherort.";
+          else await saveWithFolderPicker(outBlob, outName, forceExt || ext, before);
         } else if (isNative() || savesByShare()) {
           statusEl.textContent = `Fertig: ${outName}`;
         } else {
