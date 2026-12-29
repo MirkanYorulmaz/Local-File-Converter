@@ -148,3 +148,13 @@ test('#59 SVG → TXT erkennt ältere Zeichensätze', async () => {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>Größe</text></svg>';
   for (const encoding of ['latin1', 'utf8']) assert.equal(await text(await h.convert(h.file(Buffer.from(svg, encoding), 'a.svg'), 'txt')), svg);
 });
+test('#60 Endungen wie .constructor gelten als unbekanntes Format', async () => {
+  for (const ext of ['constructor', '__proto__']) {
+    await h.pick(h.file('x', `a.${ext}`));
+    assert.equal(h.get('detectedFormat'), ext);
+    assert.equal(h.el('convertBtn').disabled, true);
+  }
+  await h.win.handleFiles([h.file('x', 'b.constructor'), await h.sample('txt')], true);
+  assert.equal(h.get('queue').length, 3);
+  assert.equal(h.el('convertBtn').disabled, false);
+});

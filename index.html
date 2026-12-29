@@ -405,7 +405,9 @@
 
   <script>
     // Reiter „Konvertierung“
+    // __proto__: null, sonst träfe die Endung „.constructor“ auf eine eingebaute Eigenschaft
     const TARGET_MAP = {
+      __proto__: null,
       png:  ["jpg","webp","pdf","docx","ico","bmp","svg"],
       jpg:  ["png","webp","pdf","docx","ico","bmp","svg"],
       webp: ["png","jpg","pdf","docx","ico","bmp","svg"],
@@ -430,6 +432,7 @@
 
     // Reiter „Zusammenschneiden“: Was sich aus mehreren Dateien eines Formats machen lässt. Videos folgen später.
     const MERGE_MAP = {
+      __proto__: null,
       ...Object.fromEntries(IMAGE_FORMATS.map(f => [f, ["pdf","jpg","png"]])),
       pdf:  ["pdf","txt","docx"],
       docx: ["pdf","docx","txt"],
@@ -443,11 +446,13 @@
     // Format nach dem Komprimieren: PNG, BMP und GIF können nicht verlustbehaftet speichern.
     // Reine Textformate stehen hier nicht, für sie gibt es das verlustfreie ZIP.
     const COMPRESS_EXT = {
+      __proto__: null,
       jpg: "jpg", webp: "webp", png: "webp", bmp: "jpg", gif: "webp", svg: "svg",
       pdf: "pdf", docx: "docx", mp4: "mp4", mov: "mp4", webm: "mp4", mkv: "mp4"
     };
 
     const FORMAT_LABELS = {
+      __proto__: null,
       jpg: "JPG (JPEG-Bild)",
       png: "PNG (Verlustfreies Bild)",
       webp: "WEBP (Web-Bild)",
@@ -605,7 +610,7 @@
       const name = file.name.toLowerCase(), dot = name.lastIndexOf(".");
       let ext = dot > 0 ? name.slice(dot + 1) : "";
       if (at(0, "PK\x03\x04") && ext === "docx") return "docx";
-      ext = ({ jpeg: "jpg", jpe: "jpg", htm: "html", markdown: "md" })[ext] || ext;
+      ext = ({ __proto__: null, jpeg: "jpg", jpe: "jpg", htm: "html", markdown: "md" })[ext] || ext;
       if (!ext) ext = ({ "image/svg+xml": "svg", "text/plain": "txt", "text/csv": "csv", "application/json": "json", "text/html": "html", "text/markdown": "md" })[file.type] || "";
       return TARGET_MAP[ext] ? ext : (ext || "unbekannt");
     }
