@@ -11,19 +11,19 @@
     "capacitor:sync:after": "node android-src/install.js"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.7.2",
+    "@capacitor/cli": "^9.2.1",
     "istanbul-lib-coverage": "^3.2.2",
     "istanbul-lib-instrument": "^6.0.3",
-    "jsdom": "^29.1.1",
+    "jsdom": "^31.3.0",
     "playwright-core": "^1.66.1"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
-    "@capacitor/android": "^8.7.2",
-    "@capacitor/core": "^8.7.2",
-    "@capacitor/filesystem": "^8.1.7",
-    "@capacitor/share": "^8.0.4"
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.3"
   }
 }
